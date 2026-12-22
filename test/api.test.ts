@@ -10,13 +10,16 @@ const post = (body: unknown, headers: Record<string, string> = { "content-type":
   new Request("https://check.nz/api/check", { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 const good = { address: "good.nz", permission: true };
 
+const events = async (res: Response) => (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+const report = async (res: Response) => (await events(res)).find((e) => e.t === "done")?.report;
+
 describe("api", () => {
   it("returns a report and tells caches not to keep it", async () => {
     const res = await handle(post(good), env, world({}).fetcher);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
-    expect(((await res.json()) as any).results.length).toBe(13);
+    expect((await report(res)).results.length).toBe(17);
   });
   it.each([
     ["no permission", { address: "good.nz" }, 400], ["permission as text", { address: "good.nz", permission: "true" }, 400],
@@ -32,6 +35,25 @@ describe("api", () => {
     expect((await handle(post(good), { ...env, LIMIT_CLIENT: deny })).status).toBe(429);
     expect((await handle(post(good), { ...env, LIMIT_TARGET: deny })).status).toBe(429);
   });
+  it("skips the domain limit only for our own site in preview", async () => {
+    const shut = { ...env, LIMIT_TARGET: deny };
+    const status = async (address: string, MODE: string) => (await handle(post({ address, permission: true }), { ...shut, MODE }, world({}).fetcher)).status;
+    expect(await status("thecolab.ai", "preview")).toBe(200);
+    expect(await status("good.nz", "preview")).toBe(429);
+    expect(await status("thecolab.ai", "production")).toBe(429);
+  });
+  it("stops asking other servers when the visitor leaves", async () => {
+    const signals: AbortSignal[] = [];
+    const never = (_: string, init: RequestInit) => new Promise<Response>((_ok, no) => { signals.push(init.signal!); init.signal!.addEventListener("abort", () => no(new Error("stopped"))); });
+    let work: Promise<unknown> = Promise.resolve();
+    const res = await handle(post(good), env, never, (p) => { work = p; });
+    const reader = res.body!.getReader();
+    await reader.read(); // the first request has started
+    await reader.cancel();
+    await work;
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((x) => x.aborted)).toBe(true);
+  });
   it("stays shut if the limits aren't set up", async () => expect((await handle(post(good), { MODE: "production" })).status).toBe(503));
   it("treats one IPv6 network as one caller", () => {
     expect(callerKey("2606:4700:1:2::1")).toBe(callerKey("2606:4700:1:2:ffff::9"));
@@ -40,13 +62,13 @@ describe("api", () => {
   });
   it("says so when a domain doesn't exist", async () => {
     const res = await handle(post(good), env, world({ "good.nz SOA": "nxdomain" }).fetcher);
-    expect(res.status).toBe(400);
-    expect(await res.text()).toContain("couldn't find that domain");
+    expect((await events(res)).at(-1)).toEqual({ t: "error", error: "We couldn't find that domain. Check the spelling." });
   });
   it("frees up places held by checks that never finished", async () => {
     vi.useFakeTimers();
     try {
       const stuck = () => new Promise<Response>(() => {});
+      await vi.advanceTimersByTimeAsync(LIMITS.totalMs + 6000);
       for (let i = 0; i < LIMITS.checksAtOnce; i++) void handle(post(good), env, stuck);
       await vi.advanceTimersByTimeAsync(10);
       expect((await handle(post(good), env, world({}).fetcher)).status).toBe(429);
@@ -55,6 +77,22 @@ describe("api", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("sends the plan first, then real requests and results, and the report last", async () => {
+    const all = await events(await handle(post(good), env, world({ "good.nz A": ["93.184.216.34"] }, { "https://good.nz/": { headers: { "content-type": "text/html" }, body: "<p>x" } }).fetcher));
+    expect(all.findIndex((e) => e.t === "plan")).toBeLessThan(all.findIndex((e) => e.t === "result"));
+    expect(all.at(-1).t).toBe("done");
+    const sent = all.filter((e) => e.t === "result").map((e) => e.result.id);
+    expect(new Set(sent).size).toBe(17);
+    expect(sent.length).toBe(17);
+    const started = all.filter((e) => e.t === "request" && e.state === "start").map((e) => e.n);
+    const ended = all.filter((e) => e.t === "request" && e.state !== "start").map((e) => e.n);
+    expect([...ended].sort()).toEqual([...started].sort());
+  });
+  it("never sends page text back", async () => {
+    const secret = "Jane Citizen 021 555 0199";
+    const text = await (await handle(post(good), env, world({ "good.nz A": ["93.184.216.34"] }, { "https://good.nz/": { headers: { "content-type": "text/html" }, body: `<title>${secret}</title><p>${secret}` } }).fetcher)).text();
+    expect(text).not.toContain("Jane");
   });
   it("only accepts POST", async () => expect((await handle(new Request("https://check.nz/api/check"), env)).status).toBe(405));
   it("is a preview when the mode is missing", async () => {

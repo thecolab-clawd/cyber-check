@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy | Free cyber check</title>
+<meta name="theme-color" content="#F4F1EA">
+<link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="stylesheet" href="/src/styles.css">
+</head>
+<body>
+<header class="shell flex items-center justify-between py-5">
+  <a href="/" class="block"><img src="/assets/logo-320.png" width="122" height="42" alt="The Colab"></a>
+  <a href="/" class="link">Back to the check</a>
+</header>
+<main class="shell max-w-3xl py-14 sm:py-20 [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:text-2xl [&_li]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-blue [&_a]:underline [&_a]:underline-offset-4">
+  <h1 class="text-5xl sm:text-7xl">Privacy</h1>
+  <p class="mt-6 text-xl text-ink">We don't ask who you are, and we don't keep the addresses you check.</p>
+  <h2>What happens when you run a check</h2>
+  <ul>
+    <li>Your browser sends us the website address you typed. We use it to run the check and send back the result. We don't save either one.</li>
+    <li>We look up public settings through Cloudflare's public DNS service, so Cloudflare sees the name but not who asked. It says it deletes its detailed logs within 25 hours. It may keep a combined list of names looked up, and shares some lookup data with APNIC, the internet registry for our region.</li>
+    <li>We visit the website's homepage the way a browser would and read up to the first 512 KB of it. Our rules look for signs of the software it runs on, cookies and insecure links. The page is then thrown away. We don't save it, show it to anyone or look for people's details in it.</li>
+    <li>The website's owner may see that visit in their logs, labelled as this checker. We don't tell them who asked.</li>
+    <li>Your internet address (IP address) and the domain are used for about a minute to stop people running too many checks. We don't log them. The temporary test preview holds them in memory until it's switched off.</li>
+  </ul>
+  <h2>Security alerts and version numbers</h2>
+  <p>We collect these from public sources on a timer, separately from any check. The address you check is never sent to those sources. If you open one of their links, you're visiting their website.</p>
+  <h2>The ten questions</h2>
+  <p>Your answers stay in your browser. They aren't sent to us or saved.</p>
+  <h2>Reports you copy, print or save</h2>
+  <p>These are made in your own browser. They contain the address you checked and what we found, so share them only with people you trust to help fix things.</p>
+  <h2>Who else is involved</h2>
+  <p>The site is built to run on Cloudflare, which handles your connection and may keep its own technical records outside New Zealand. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
+  <h2>No tracking</h2>
+  <p>There are no cookies, analytics or ads from us on this site.</p>
+  <h2>If you own a website and don't want it checked</h2>
+  <p><a href="https://thecolab.ai/contact">Tell us</a> and we'll add it to a list the checker refuses. That list is public because our code is.</p>
+  <h2>Questions</h2>
+  <p>The Colab runs this check. <a href="https://thecolab.ai/contact">Contact us</a> about privacy, or to ask what we hold about you or have it corrected. You can also contact the <a href="https://www.privacy.org.nz/">Office of the Privacy Commissioner</a>.</p>
+</main>
+</body>
+</html>

@@ -1,11 +1,12 @@
-import { DOH_URL, LIMITS, PREVIEW_SITES, USER_AGENT, type Mode } from "../config.ts";
+import { DOH_URL, LIMITS, optedOut, PREVIEW_SITES, USER_AGENT, type Mode } from "../config.ts";
 import { validateHost } from "./hostname.ts";
 import { isPublicAddress } from "./ip.ts";
+import { tidy } from "./tidy.ts";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
-export type DnsType = "A" | "AAAA" | "MX" | "TXT" | "CAA" | "DS" | "SOA";
-const TYPE_NUMBER: Record<DnsType, number> = { A: 1, SOA: 6, MX: 15, TXT: 16, AAAA: 28, DS: 43, CAA: 257 };
+export type DnsType = "A" | "AAAA" | "MX" | "TXT" | "CAA" | "DS" | "SOA" | "NS" | "CNAME";
+const TYPE_NUMBER: Record<DnsType, number> = { A: 1, NS: 2, CNAME: 5, SOA: 6, MX: 15, TXT: 16, AAAA: 28, DS: 43, CAA: 257 };
 
 export type DnsAnswer =
   | { kind: "ok"; records: string[]; validated: boolean }
@@ -14,11 +15,11 @@ export type DnsAnswer =
 
 export interface Hop { url: string; status: number; headers: Headers }
 export type Visit =
-  | { kind: "page"; hops: Hop[]; last: Hop }
+  | { kind: "page"; hops: Hop[]; last: Hop; html: string | null; truncated: boolean }
   | { kind: "elsewhere"; hops: Hop[]; to: URL }
   | { kind: "no-address"; hops: Hop[] }
-  | { kind: "refused"; hops: Hop[] }
-  | { kind: "error"; hops: Hop[] };
+  | { kind: "refused"; hops: Hop[]; why?: "odd" | "name" | "opted-out" | "preview" }
+  | { kind: "error"; hops: Hop[]; /** Too many redirects. */ loop?: true };
 
 const FAILED: DnsAnswer = { kind: "error", badSignature: false };
 
@@ -48,6 +49,28 @@ async function readCapped(res: Response, max: number): Promise<string | null> {
   }
 }
 
+/** Reads at most `max` bytes and says whether there was more. Used for homepages, which can be any size. */
+async function readStart(res: Response, max: number): Promise<{ text: string; truncated: boolean }> {
+  if (!res.body) return { text: "", truncated: false };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: text + decoder.decode(), truncated: false };
+    const room = max - size;
+    text += decoder.decode(value.byteLength > room ? value.subarray(0, room) : value, { stream: true });
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return { text, truncated: true };
+    }
+  }
+}
+
+export type RequestNote = { n: number; kind: "dns" | "visit"; what: string; state: "start" | "done" | "failed" };
+
 /**
  * Every outgoing request for one check goes through here, so the limits and
  * address rules cannot be skipped by an individual check.
@@ -59,28 +82,44 @@ export class Client {
   private readonly deadline: number;
   private readonly dnsCache = new Map<string, Promise<DnsAnswer>>();
 
-  constructor(
-    private readonly mode: Mode,
-    private readonly fetcher: FetchLike = (u, i) => fetch(u, i),
-    totalMs: number = LIMITS.totalMs,
-  ) {
+  private readonly mode: Mode;
+  private readonly fetcher: FetchLike;
+  private readonly note: (n: RequestNote) => void;
+  /** Set when the visitor leaves, so nothing more is asked of other sites. */
+  private readonly gone: AbortSignal | undefined;
+
+  constructor(mode: Mode, fetcher: FetchLike = (u, i) => fetch(u, i), totalMs: number = LIMITS.totalMs, note: (n: RequestNote) => void = () => {}, gone?: AbortSignal) {
+    this.gone = gone;
+    this.mode = mode;
+    this.fetcher = fetcher;
+    // Names can come from someone else's records, so they are cleaned before anyone sees them.
+    this.note = (n) => note({ ...n, what: tidy(n.what, 300) });
     this.deadline = Date.now() + totalMs;
   }
+
+  get requests(): number { return this.used; }
 
   canVisit(host: string): boolean {
     return this.mode === "production" || PREVIEW_SITES.includes(host);
   }
 
   /** Runs one request with the shared limits. Throws when a limit is reached. */
-  private async limited<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async limited<T>(kind: "dns" | "visit", what: string, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.used >= LIMITS.requests) throw new Error("request limit");
-    this.used++;
+    const n = ++this.used;
     if (this.active >= LIMITS.concurrency) await new Promise<void>((go) => this.waiting.push(go));
     else this.active++;
     try {
       const left = Math.min(timeoutMs, this.deadline - Date.now());
       if (left <= 0) throw new Error("out of time");
-      return await run(AbortSignal.timeout(left));
+      if (this.gone?.aborted) throw new Error("visitor left");
+      this.note({ n, kind, what, state: "start" });
+      const result = await run(this.gone ? AbortSignal.any([AbortSignal.timeout(left), this.gone]) : AbortSignal.timeout(left));
+      this.note({ n, kind, what, state: result === null ? "failed" : "done" });
+      return result;
+    } catch (e) {
+      this.note({ n, kind, what, state: "failed" });
+      throw e;
     } finally {
       const next = this.waiting.shift();
       if (next) next();
@@ -99,8 +138,9 @@ export class Client {
   }
 
   private async lookup(name: string, type: DnsType, cd: boolean): Promise<DnsAnswer> {
+    if (name.length > 253) return { kind: "none", nameExists: false, validated: false }; // no real name is longer
     const url = `${DOH_URL}?name=${encodeURIComponent(name)}&type=${type}${cd ? "&cd=1" : ""}`;
-    const text = await this.limited(LIMITS.dnsTimeoutMs, async (signal) => {
+    const text = await this.limited("dns", `${type} ${name}`, LIMITS.dnsTimeoutMs, async (signal) => {
       const res = await this.fetcher(url, {
         headers: { accept: "application/dns-json", "user-agent": USER_AGENT },
         redirect: "manual",
@@ -141,10 +181,11 @@ export class Client {
   }
 
   /**
-   * Visits a homepage the way a browser would, reading status and headers only.
+   * Visits a homepage the way a browser would. With `read`, the start of the final secure page is
+   * returned to the rules, which only ever pass on short, named findings.
    * Every hop is checked again. Redirects to a different organisation are not followed.
    */
-  async visit(startUrl: string): Promise<Visit> {
+  async visit(startUrl: string, opts: { read?: boolean } = {}): Promise<Visit> {
     const hops: Hop[] = [];
     let url = new URL(startUrl);
     const start = validateHost(url.hostname);
@@ -156,10 +197,11 @@ export class Client {
           !target.ok || url.port !== "" || url.username !== "" || url.password !== "" ||
           (url.protocol !== "http:" && url.protocol !== "https:")
         ) {
-          return { kind: "refused", hops };
+          return { kind: "refused", hops, why: target.ok ? "odd" : "name" };
         }
         if (target.domain !== start.domain) return { kind: "elsewhere", hops, to: url };
-        if (!this.canVisit(target.host)) return { kind: "refused", hops };
+        if (optedOut(target.host)) return { kind: "refused", hops, why: "opted-out" };
+        if (!this.canVisit(target.host)) return { kind: "refused", hops, why: "preview" };
         const state = await this.addressState(target.host);
         if (state === "blocked") return { kind: "refused", hops };
         if (state === "none") return { kind: "no-address", hops };
@@ -167,27 +209,32 @@ export class Client {
 
         url.hash = "";
         const href = url.href;
-        const res = await this.limited(LIMITS.siteTimeoutMs, (signal) =>
-          this.fetcher(href, {
+        const got = await this.limited("visit", `${url.protocol}//${target.host}/`, LIMITS.siteTimeoutMs, async (signal) => {
+          const res = await this.fetcher(href, {
             method: "GET",
             headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
             redirect: "manual",
             signal,
-          }),
-        );
-        // The page itself is never read.
-        await res.body?.cancel().catch(() => {});
+          });
+          const wanted = opts.read && url.protocol === "https:" && res.status >= 200 && res.status < 300 &&
+            /^\s*(text\/html|application\/xhtml\+xml)\b/i.test(res.headers.get("content-type") ?? "");
+          // The headers still count if the page itself breaks off part way.
+          const page = wanted ? await readStart(res, LIMITS.pageBytes).catch(() => null) : null;
+          if (!page) await res.body?.cancel().catch(() => {});
+          return { res, page };
+        });
+        const { res, page } = got;
         // Cloudflare answers 520-530 itself when it cannot reach a site.
         if (res.status >= 520 && res.status <= 530) return { kind: "error", hops };
         const hop: Hop = { url: href, status: res.status, headers: res.headers };
         hops.push(hop);
         const location = res.headers.get("location");
-        if (![301, 302, 303, 307, 308].includes(res.status) || !location) return { kind: "page", hops, last: hop };
+        if (![301, 302, 303, 307, 308].includes(res.status) || !location) return { kind: "page", hops, last: hop, html: page?.text ?? null, truncated: page?.truncated ?? false };
         url = new URL(location, url);
       }
     } catch {
       return { kind: "error", hops };
     }
-    return { kind: "error", hops };
+    return { kind: "error", hops, loop: true };
   }
 }

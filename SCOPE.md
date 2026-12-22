@@ -1,15 +1,16 @@
-# v1 scope
+# Scope
 
 ## Checks
 
 | Area | What we check |
 |---|---|
-| Email | SPF, DMARC, MX, and DKIM under ten common names (otherwise `couldn't confirm`) |
-| Website | HTTPS answers, HTTP goes to HTTPS, HSTS, framing protection, `nosniff`, content security policy, and any PHP version shown |
+| Email | SPF, DMARC, MX, MTA-STS, TLS-RPT, and DKIM under ten common names (otherwise `couldn't confirm`) |
+| Website | HTTPS answers, HTTP goes to HTTPS, HSTS, framing protection, `nosniff`, content security policy, cookie flags and insecure content |
+| Software | What the homepage, its headers and public DNS show, compared with release data when a version is visible |
 | Domain | DNSSEC and CAA |
 | Ten questions | Two-step login, backups, restore tests, updates, old accounts, admin access, password manager, payment-change checks, devices, and what to do if hacked |
 
-**Left out of v1:** certificate expiry, because Workers can't read a site's certificate, and domain registration, because .nz has no RDAP service and WHOIS can show personal details.
+**Left out:** certificate expiry, because Workers can't read a site's certificate, and domain registration, because .nz has no RDAP service and WHOIS can show personal details.
 
 ## Rules
 

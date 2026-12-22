@@ -5,10 +5,13 @@ import { checkCaa, checkDnssec } from "../src/checks/domain.ts";
 import { checkDkim, checkDmarc, checkMx, checkSpf } from "../src/checks/email.ts";
 import { present, runChecks, sortResults } from "../src/checks/run.ts";
 import { checkWebsite } from "../src/checks/website.ts";
+import { loadFeeds } from "../src/feeds/store.ts";
+import type { Finding } from "../src/checks/types.ts";
 import { txt, world } from "./helpers.ts";
 
 type Case = [string, Record<string, any>, string, string?];
 const D = "good.nz";
+const collect = async (c: Client) => { const out: Finding[] = []; await checkWebsite(c, D, (f) => out.push(f)); return out; };
 
 describe("SPF", () => {
   const eleven = Array.from({ length: 11 }, (_, i) => `a:h${i}.nz`).join(" ");
@@ -164,16 +167,18 @@ describe("website", () => {
   const toHttps = { status: 301, headers: { location: "https://good.nz/" } };
   const strong = { "strict-transport-security": "max-age=31536000", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'self'" };
   const run = async (sites: any, d: any = dns, mode: "production" | "preview" = "production") =>
-    Object.fromEntries((await checkWebsite(world(d, sites).client(mode), D)).map((f) => [f.id, f.advice ?? f.status]));
+    Object.fromEntries((await collect(world(d, sites).client(mode))).map((f) => [f.id, f.advice ?? f.status]));
 
   it("passes a well set up site", async () => {
-    expect(await run({ "https://good.nz/": { headers: strong }, "http://good.nz/": toHttps })).toEqual({ https: "pass", redirect: "pass", hsts: "pass", framing: "pass", nosniff: "pass", csp: "pass", software: "pass" });
+    expect(await run({ "https://good.nz/": { headers: { ...strong, "content-type": "text/html" }, body: "<p>Hi" }, "http://good.nz/": toHttps })).toEqual({ https: "pass", redirect: "pass", hsts: "pass", framing: "pass", nosniff: "pass", csp: "pass", cookies: "pass", mixed: "pass" });
   });
   it("finds every gap on a bare site", async () => {
-    expect(await run({ "https://good.nz/": { headers: { "x-powered-by": "PHP/7.4.33" } }, "http://good.nz/": {} })).toEqual({ https: "pass", redirect: "redirect-add", hsts: "hsts-add", framing: "framing-add", nosniff: "nosniff-add", csp: "csp-add", software: "php-old" });
+    expect(await run({ "https://good.nz/": { headers: { "content-type": "text/html" }, body: "<img src=http://good.nz/a.png>" }, "http://good.nz/": {} })).toEqual({ https: "pass", redirect: "redirect-add", hsts: "hsts-add", framing: "framing-add", nosniff: "nosniff-add", csp: "csp-add", cookies: "pass", mixed: "mixed-passive" });
   });
-  it.each([["PHP/8.1.2", "php-old"], ["PHP/8.2.1", "php-hide"], ["PHP/8.5.0", "php-hide"], ["PHP/5", "php-old"], ["Express", "pass"]])("software %s", async (v, want) => {
-    expect((await run({ "https://good.nz/": { headers: { "x-powered-by": v } }, "http://good.nz/": toHttps })).software).toBe(want);
+  it.each([["PHP/7.4.33", "software-unsupported"], ["Express", "unconfirmed"]])("software %s, all the way through", async (v, want) => {
+    const r = (await runChecks(world(dns, { "https://good.nz/": { headers: { "content-type": "text/html", "x-powered-by": v }, body: "<p>Hi" }, "http://good.nz/": toHttps }).client(), D, D, { mode: "production", feeds: await loadFeeds(undefined) }))!;
+    const f = r.results.find((x) => x.id === "software")!;
+    expect(f.advice === null ? f.status : f.advice === ADVICE["software-unsupported"] ? "software-unsupported" : "other").toBe(want);
   });
   it.each([
     ["max-age=300", "hsts-longer"], ["max-age=0", "hsts-add"], ["includeSubDomains", "hsts-add"], ['max-age="31536000"; preload', "pass"],
@@ -206,24 +211,25 @@ describe("website", () => {
   });
   it("doesn't judge headers on an error page", async () => {
     const r = await run({ "https://good.nz/": { status: 403 }, "http://good.nz/": { status: 403 } });
-    expect(r).toMatchObject({ https: "pass", redirect: "unconfirmed", hsts: "unconfirmed", csp: "unconfirmed", software: "unconfirmed" });
+    expect(r).toMatchObject({ https: "pass", redirect: "unconfirmed", hsts: "unconfirmed", csp: "unconfirmed", cookies: "unconfirmed", mixed: "unconfirmed" });
   });
   it("says preview checks weren't run, and makes no visit", async () => {
     const w = world(dns, { "https://good.nz/": {} });
-    const f = await checkWebsite(w.client("preview"), D);
-    expect(new Set(f.map((x) => x.status))).toEqual(new Set(["not_available"]));
+    const r = (await runChecks(w.client("preview"), D, D, { mode: "preview", feeds: null }))!;
+    expect(new Set(r.results.filter((x) => x.area === "website").map((x) => x.status))).toEqual(new Set(["not_available"]));
+    expect(r.software).toBeNull();
     expect(w.visited).toEqual([]);
   });
 });
 
 describe("report", () => {
-  it("covers all 13 checks, even when everything fails", async () => {
-    const r = (await runChecks(new Client("production", async () => { throw new Error("down"); }), D, D, "production"))!;
-    expect(r.results.length).toBe(13);
+  it("covers all 17 checks, even when everything fails", async () => {
+    const r = (await runChecks(new Client("production", async () => { throw new Error("down"); }), D, D, { mode: "production", feeds: null }))!;
+    expect(r.results.length).toBe(17);
     expect(new Set(r.results.map((x) => x.status))).toEqual(new Set(["unconfirmed"]));
   });
   it("doesn't give email advice for a shared service's address", async () => {
-    const r = (await runChecks(world({}).client("preview"), "a.github.io", "a.github.io", "preview", true))!;
+    const r = (await runChecks(world({}).client("preview"), "a.github.io", "a.github.io", { mode: "preview", shared: true, feeds: null }))!;
     expect(new Set(r.results.map((x) => x.status))).toEqual(new Set(["not_available", "unconfirmed"]));
   });
   it("puts high priority fixes first", () => {

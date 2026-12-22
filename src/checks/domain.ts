@@ -35,6 +35,9 @@ export async function checkCaa(c: Client, host: string, domain: string): Promise
       }
       return { id: "caa", status: "fix", priority: "low", advice: "caa-add", summary: "You have a CAA record, but it doesn't say who can issue ordinary certificates for you.", evidence };
     }
+    if (answer.kind === "ok" && answer.records.filter((r) => /^\d+\s+issue\s/i.test(r)).every((r) => /^\d+\s+issue\s+"?\s*(;|"?\s*$)/i.test(r))) {
+      return { id: "caa", status: "pass", summary: "You've asked every certificate company not to issue ordinary certificates for you. If your website needs a new one, change this first.", evidence: answer.records.join("\n") };
+    }
     if (answer.kind === "ok") {
       return { id: "caa", status: "pass", summary: "You've named who can issue security certificates for you.", evidence: answer.records.join("\n") };
     }

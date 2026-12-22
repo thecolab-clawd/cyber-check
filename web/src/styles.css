@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@font-face { font-family: Inter; src: url(/assets/inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Playfair Display"; src: url(/assets/playfair-display-latin.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --color-cream: #F4F1EA;
+  --color-paper: #FBF9F4;
+  --color-line: #E3DED3;
+  --color-ink: #263341;
+  --color-body: #465565;
+  --color-heading: #3B4E62;
+  --color-muted: #5A6776;
+  --color-blue: #036DA0;
+  --color-blue-dark: #025A85;
+  --color-sky: #05A5F1;
+  --color-pale: #E4F4FD;
+  --color-night: #1F2B38;
+  --color-night-2: #2A3948;
+  --color-verified: #3B6B48;
+  --color-verified-pale: #E9F0EA;
+  --shadow-card: 0 1px 2px rgb(38 51 65 / .05), 0 8px 28px -12px rgb(38 51 65 / .16);
+  --shadow-lift: 0 2px 4px rgb(38 51 65 / .05), 0 28px 60px -24px rgb(38 51 65 / .34);
+  --radius-card: 1.5rem;
+  --ease-soft: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* Zoomed in, or a phone on its side: let the page scroll instead of squeezing the list. */
+@custom-variant short (@media (max-height: 560px) and (max-width: 1023px));
+@custom-variant stubby (@media (max-height: 700px) and (max-width: 1023px));
+
+@layer base {
+  html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
+  body { background: var(--color-cream); color: var(--color-body); font-family: var(--font-sans); font-size: 1.0625rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { font-family: var(--font-serif); color: var(--color-heading); font-weight: 500; letter-spacing: -.018em; line-height: 1.06; text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button, summary, label:has(input), [role="tab"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  /* Headings that only receive focus from code, to tell a screen reader where it is. */
+  [tabindex="-1"]:focus-visible { outline: none !important; box-shadow: none !important; }
+  /* Dark line with a white edge, so it shows on every surface. Pale on the dark sections. */
+  :focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; box-shadow: 0 0 0 2px #fff; border-radius: .5rem; }
+  .bg-night :focus-visible { outline-color: #9FDBFA; box-shadow: 0 0 0 2px var(--color-ink); }
+  ::selection { background: #BDE6FB; color: var(--color-ink); }
+}
+
+@utility shell { width: min(1240px, 100% - 2.5rem); margin-inline: auto; }
+@utility kicker { font-size: .8125rem; font-weight: 600; color: var(--color-blue); }
+@utility link { color: var(--color-blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+@keyframes open { from { height: 0; opacity: 0; } to { height: var(--radix-accordion-content-height); opacity: 1; } }
+@keyframes close { from { height: var(--radix-accordion-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+@utility rise { animation: rise .7s var(--ease-soft) both; }
+@utility fold {
+  overflow: hidden;
+  &[data-state="open"] { animation: open .34s var(--ease-soft); }
+  &[data-state="closed"] { animation: close .24s var(--ease-soft); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, ::before, ::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+.print-only { display: none; }
+@media print {
+  @page { margin: 16mm 14mm; }
+  body { background: #fff; font-size: 10pt; }
+  .screen { display: none !important; }
+  .print-only { display: block; }
+  .print-only article { break-inside: avoid; }
+}

@@ -54,3 +54,16 @@ it.each([
   ["two caller addresses", "GET / HTTP/1.1\r\nHost: x\r\ncf-connecting-ip: 8.8.8.8\r\ncf-connecting-ip: 9.9.9.9\r\n\r\n"],
   ["a made-up caller", "GET / HTTP/1.1\r\nHost: x\r\ncf-connecting-ip: abc\r\n\r\n"],
 ])("never passes on %s", async (_, text) => expect((await raw(text)).seen).toEqual([]));
+
+it("stops the check when the visitor leaves, and keeps running", async () => {
+  let left;
+  const gone = new Promise((r) => { left = r; });
+  const slow = http.createServer((q, s) => { q.resume(); s.on("close", left); s.writeHead(200, { "content-type": "application/x-ndjson" }); s.write("{}\n"); });
+  const front = createProxy({ host: "127.0.0.1", port: await listen(slow) });
+  const at = await listen(front);
+  const c = net.connect(at, "127.0.0.1", () => c.write("POST /api/check HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}"));
+  c.once("data", () => c.destroy());
+  await gone;
+  expect((await fetch(`http://127.0.0.1:${at}/nope`)).status).toBe(404);
+  front.close(); slow.close();
+});

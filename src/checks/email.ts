@@ -11,7 +11,7 @@ const LOOKUP_FAILED = "The lookup didn't work this time, so we can't say either 
 
 const isSpf = (r: string) => /^v=spf1( |$)/i.test(r);
 
-interface SpfState { lookups: number; broken: string | null; incomplete: boolean; viaRedirect: boolean }
+interface SpfState { lookups: number; broken: string | null; incomplete: boolean; viaRedirect: boolean; /** The entry or entries that let far too many senders in. */ open: string | null; /** True when that's only part of the internet. */ partial: boolean; /** Part of the list changes with each sender, so it can't be read. */ varies: boolean; /** Wide entries seen so far, so repeats count once. */ wide: Set<string>; v4: number; v6: number }
 
 const prefix = (text: string | undefined, max: number) => text === undefined || (/^\d{1,3}$/.test(text) && Number(text) <= max);
 
@@ -37,8 +37,38 @@ export function validSpfTerm(raw: string): boolean {
   }
 }
 
-/** Walks includes to count lookups. Returns the qualifier on "all", or null if there isn't one. */
-async function walkSpf(c: Client, record: string, s: SpfState, path: string[]): Promise<string | null> {
+/** One range this wide is bigger than any single organisation's: over a /8 of IPv4, or a /12 of IPv6. */
+const tooWide = (v4: number, v6: number) => v4 < 8 || v6 <= 12;
+
+/** How wide an entry's ranges are, or null if it isn't an entry that approves addresses. */
+function rangeOf(term: string): [v4: number, v6: number] | null {
+  const m = /^\+?(ip4|ip6|a|mx)(?::[^/]+)?(?:\/(\d+))?(?:\/\/(\d+))?$/i.exec(term);
+  const kind = m?.[1]?.toLowerCase();
+  if (!m || !kind) return null;
+  // Ranges that stay inside private addresses can't send across the internet. A shorter prefix would reach outside them.
+  const size = Number(m[2] ?? 128);
+  if ((/^\+?ip6:f[cd][0-9a-f]{2}:/i.test(term) && size >= 7) || (/^\+?ip6:fe[89ab][0-9a-f]:/i.test(term) && size >= 10)) return null;
+  // An IPv6 address keeps its colons, so the pattern above still ends at the first slash.
+  return [kind === "ip6" ? 32 : Number(m[2] ?? 32), kind === "ip6" ? Number(m[2] ?? 128) : kind === "ip4" ? 128 : Number(m[3] ?? 128)];
+}
+
+/** Adds the share of all addresses this entry lets in. True once one entry is too wide, or they add up to a sixteenth of IPv4. */
+function widens(term: string, s: SpfState): boolean {
+  const range = rangeOf(term);
+  if (!range || s.wide.has(term.toLowerCase())) return false;
+  const [v4, v6] = range;
+  if (v4 <= 8 || v6 <= 16) s.wide.add(term.toLowerCase());
+  if (v4 < 32) s.v4 += 2 ** -v4;
+  if (v6 < 128) s.v6 += 2 ** -v6;
+  return tooWide(v4, v6) || s.v4 >= 0.0625 || s.v6 >= 2 ** -12;
+}
+
+/**
+ * Walks includes to count lookups. Returns the qualifier on "all", or null if there isn't one.
+ * "+" also means a range or an included list lets anyone in. `counts` is false inside an entry that doesn't approve senders.
+ */
+async function walkSpf(c: Client, record: string, s: SpfState, path: string[], counts = true): Promise<string | null> {
+  const own = path.length === 1; // the visitor's record, not somebody else's
   let redirect: string | null = null;
   const terms = record.trim().split(/\s+/).slice(1);
   const mistake = terms.find((t) => !validSpfTerm(t));
@@ -46,25 +76,53 @@ async function walkSpf(c: Client, record: string, s: SpfState, path: string[]): 
   for (const term of terms) {
     if (s.lookups > 10 || s.broken || s.incomplete) return null;
     const all = /^([+\-~?]?)all$/i.exec(term);
+    const known = term.replace(/%\{d\}/gi, path[path.length - 1]!); // the only changing part we can fill in
     if (all) return all[1] || "+"; // nothing after "all" counts
-    const include = /^[+\-~?]?include:(.+)$/i.exec(term);
+    if (counts && widens(term, s)) {
+      // Read the rest of the ranges too, so the report can name them all and say how much they cover together.
+      const before = terms.slice(0, terms.findIndex((t) => /^[+\-~?]?all$/i.test(t)) >>> 0);
+      for (const t of before.slice(before.indexOf(term) + 1)) widens(t, s);
+      s.partial = s.v4 < 1 && s.v6 < 0.125;
+      const wide = [...new Set(before)].filter((t) => s.wide.has(t.toLowerCase()));
+      const alone = wide.filter((t) => tooWide(...rangeOf(t)!));
+      if (own) s.open = (alone.length ? alone : wide).join(" ") || term;
+      return "+";
+    }
+    const include = /^([+\-~?]?)include:(.+)$/i.exec(known);
     const red = /^redirect=(.+)$/i.exec(term);
     if (red) redirect = red[1]!;
-    else if (include) await follow(c, include[1]!, term, s, path);
-    else if (/^[+\-~?]?(a|mx|ptr)([:/].*)?$/i.test(term) || /^[+\-~?]?exists:/i.test(term)) s.lookups++;
+    else if (include) {
+      const approves = include[1] === "" || include[1] === "+";
+      const ends = await follow(c, include[2]!, term, s, path, counts && approves);
+      if (ends === "+" && approves && !s.broken && !s.incomplete && s.lookups <= 10) { if (own) s.open = term; return "+"; }
+    } else if (/^[+\-~?]?(a|mx|ptr)([:/].*)?$/i.test(term)) {
+      s.lookups++;
+      if (counts && /^\+?[am]/i.test(term) && known.includes("%")) s.varies = true;
+    }
+    else if (/^[+\-~?]?exists:/i.test(term)) {
+      s.lookups++;
+      const name = known.slice(known.indexOf(":") + 1);
+      if (!counts || !/^\+?exists/i.test(term) || s.lookups > 10) continue;
+      if (name.includes("%")) { s.varies = true; continue; }
+      // A fixed name gives every sender the same answer, so if it exists, everyone matches.
+      const answer = await c.dns(name.toLowerCase().replace(/\.$/, ""), "A");
+      if (answer.kind === "error") { s.incomplete = true; return null; }
+      if (answer.kind === "ok" && answer.records.length) { if (own) s.open = term; return "+"; }
+    }
   }
   if (redirect && !s.broken && !s.incomplete) {
-    s.viaRedirect = true;
-    return follow(c, redirect, `redirect=${redirect}`, s, path);
+    if (own) s.viaRedirect = true;
+    return follow(c, redirect, `redirect=${redirect}`, s, path, counts);
   }
   return null;
 }
 
-async function follow(c: Client, name: string, term: string, s: SpfState, path: string[]): Promise<string | null> {
+async function follow(c: Client, name: string, term: string, s: SpfState, path: string[], counts: boolean): Promise<string | null> {
   s.lookups++;
   if (s.lookups > 10) return null;
   if (name.includes("%")) { // depends on each sender, so it can't be followed
     if (term.startsWith("redirect=")) s.incomplete = true;
+    else if (counts) s.varies = true;
     return null;
   }
   const target = name.toLowerCase().replace(/\.$/, "");
@@ -73,7 +131,7 @@ async function follow(c: Client, name: string, term: string, s: SpfState, path: 
   if (answer.kind === "error") { s.incomplete = true; return null; }
   const found = answer.kind === "ok" ? answer.records.filter(isSpf) : [];
   if (found.length !== 1) { s.broken = term; return null; }
-  const result = await walkSpf(c, found[0]!, s, [...path, target]);
+  const result = await walkSpf(c, found[0]!, s, [...path, target], counts);
   if (s.broken) s.broken = term; // name the entry in the visitor's own record, not one they can't change
   return result;
 }
@@ -100,7 +158,7 @@ export async function checkSpf(c: Client, domain: string): Promise<Finding> {
   if (ignored) {
     return { id: "spf", status: "fix", priority: "high", advice: "spf-after-all", summary: `Part of your list is ignored because it comes after "all": ${ignored}`, evidence };
   }
-  const s: SpfState = { lookups: 0, broken: null, incomplete: false, viaRedirect: false };
+  const s: SpfState = { lookups: 0, broken: null, incomplete: false, viaRedirect: false, open: null, partial: false, varies: false, wide: new Set(), v4: 0, v6: 0 };
   const all = await walkSpf(c, evidence, s, [domain]);
   if (s.broken) {
     return { id: "spf", status: "fix", priority: "medium", advice: "spf-broken", summary: `Part of your list doesn't work: ${s.broken}`, evidence };
@@ -109,14 +167,18 @@ export async function checkSpf(c: Client, domain: string): Promise<Finding> {
     return { id: "spf", status: "fix", priority: "medium", advice: "spf-lookups", summary: "Your list needs more than the 10 lookups allowed.", evidence };
   }
   if (s.incomplete) return unsure("spf", "You have a list, but we couldn't read all of it this time.", evidence);
+  const who = s.partial ? "millions of unrelated addresses" : "anyone at all";
+  if (s.open && !s.viaRedirect) {
+    return { id: "spf", status: "fix", priority: "high", advice: "spf-open", facts: { anyone: true }, evidence, summary: `Part of your list lets ${who} send email as you: ${s.open}` };
+  }
   if (all === "-" || all === "~") {
-    return { id: "spf", status: "pass", summary: "You have a list of who can send email as you, and it asks others to be suspicious of anyone else.", evidence };
+    return { id: "spf", status: "pass", summary: "You have a list of who can send email as you, and it asks others to be suspicious of anyone else." + (s.varies ? " One part changes with each sender, so we couldn't read that part." : ""), evidence };
   }
   if (s.viaRedirect) {
-    return { id: "spf", status: "fix", priority: all === "+" ? "high" : "medium", advice: "spf-redirect", evidence, summary: "Your list is kept somewhere else, and that list doesn't ask anyone to be suspicious of other senders." };
+    return { id: "spf", status: "fix", priority: all === "+" ? "high" : "medium", advice: all === "+" ? "spf-redirect-open" : "spf-redirect", evidence, ...(all === "+" ? { facts: { anyone: true } } : {}), summary: all === "+" ? `Your list is kept somewhere else, and that list lets ${who} send email as you.` : "Your list is kept somewhere else, and that list doesn't ask anyone to be suspicious of other senders." };
   }
   return {
-    id: "spf", status: "fix", priority: all === "+" ? "high" : "medium", advice: "spf-ending", evidence,
+    id: "spf", status: "fix", priority: all === "+" ? "high" : "medium", advice: "spf-ending", evidence, ...(all === "+" ? { facts: { anyone: true } } : {}),
     summary: all === "+" ? "Your list allows anyone at all to send email as you." : "Your list doesn't say what to do about senders who aren't on it.",
   };
 }
@@ -126,16 +188,20 @@ export async function checkSpf(c: Client, domain: string): Promise<Finding> {
 export async function checkDmarc(c: Client, domain: string): Promise<Finding> {
   const answer = await c.dns(`_dmarc.${domain}`, "TXT");
   if (answer.kind === "error") return unsure("dmarc", LOOKUP_FAILED);
-  const records = answer.kind === "ok" ? answer.records.filter((r) => /^v\s*=\s*DMARC1\s*(;|$)/i.test(r)) : [];
+  const all = answer.kind === "ok" ? answer.records : [];
+  const records = all.filter((r) => /^v\s*=\s*DMARC1\s*(;|$)/i.test(r));
+  const ignored = { fakes: "inbox" } as const;
   if (records.length === 0) {
-    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-add", summary: "Nothing tells other mail systems what to do with email that pretends to be from you." };
+    const nearly = all.find((r) => /^\s*v\s*=\s*DMARC1\b/i.test(r));
+    if (nearly) return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", facts: ignored, evidence: nearly, summary: "Your DMARC record has a mistake near the start. It needs to begin exactly with v=DMARC1; and the semicolon matters." };
+    return { facts: ignored, id: "dmarc", status: "fix", priority: "high", advice: "dmarc-add", summary: "Nothing tells other mail systems what to do with email that pretends to be from you." };
   }
   if (records.length > 1) {
-    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-merge", summary: `There are ${records.length} DMARC records. Only one is allowed.`, evidence: records.join("\n") };
+    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-merge", facts: ignored, summary: `There are ${records.length} DMARC records. Only one is allowed.`, evidence: records.join("\n") };
   }
   const evidence = records[0]!;
   if (!/^[vV]\s*=\s*DMARC1\s*(;|$)/.test(evidence)) {
-    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", summary: "Your DMARC record has to start with v=DMARC1, in capitals. Mail systems may ignore it as it is.", evidence };
+    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", facts: ignored, summary: "Your DMARC record has to start with v=DMARC1, in capitals. Mail systems may ignore it as it is.", evidence };
   }
   const tags = new Map<string, string>();
   for (const part of evidence.split(";")) {
@@ -144,20 +210,33 @@ export async function checkDmarc(c: Client, domain: string): Promise<Finding> {
   }
   const policy = tags.get("p");
   if (policy === "none") {
-    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-enforce", summary: "Your DMARC record watches for fake email but doesn't ask anyone to stop it.", evidence };
+    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-enforce", facts: { fakes: "inbox", watching: true }, summary: "Your DMARC record watches for fake email but doesn't ask anyone to stop it.", evidence };
   }
   if (policy !== "quarantine" && policy !== "reject") {
-    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", summary: "Your DMARC record doesn't have a policy that mail systems will recognise.", evidence };
+    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", facts: ignored, summary: "Your DMARC record doesn't have a policy that mail systems will recognise.", evidence };
   }
+  const sp = tags.get("sp");
+  const wrong = ["sp", "np"].find((t) => tags.has(t) && !["none", "quarantine", "reject"].includes(tags.get(t)!));
+  if (wrong) {
+    return { id: "dmarc", status: "fix", priority: "high", advice: "dmarc-policy", facts: ignored, summary: `The subdomain part of your DMARC record (${wrong}=) isn't one mail systems will recognise, so they may ignore the whole policy.`, evidence };
+  }
+  const fakes = policy === "reject" ? "refused" : "junk";
   const pct = tags.get("pct");
-  if (tags.get("t") === "y" || (pct !== undefined && pct !== "100")) {
-    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-partial", summary: "Your DMARC policy is only partly switched on.", evidence };
+  if (policy === "quarantine" && (pct === "0" || tags.get("t") === "y")) {
+    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-partial", facts: { fakes: "inbox", watching: true }, summary: "Your DMARC policy is only being tested, so it may not stop any fake email yet.", evidence };
   }
-  if (tags.get("sp") === "none") {
-    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-subdomains", summary: "Your main domain is covered, but fake email using a subdomain, such as news.yourdomain, isn't stopped.", evidence };
+  if (tags.get("t") === "y" || (pct !== undefined && pct !== "100")) {
+    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-partial", facts: { fakes: "partly" }, summary: "Your DMARC policy is only partly switched on.", evidence };
+  }
+  // np only covers subdomains that don't exist. Real ones follow sp, or p.
+  if (sp !== "none" && tags.get("np") === "none") {
+    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-subdomains", facts: { fakes, gap: "made-up" }, summary: "Your main domain is covered, but fake email using a made-up subdomain, such as accounts.yourdomain, isn't stopped.", evidence };
+  }
+  if (sp === "none") {
+    return { id: "dmarc", status: "fix", priority: "medium", advice: "dmarc-subdomains", facts: { fakes, gap: "all" }, summary: "Your main domain is covered, but fake email using one of your subdomains, such as news.yourdomain, isn't stopped.", evidence };
   }
   return {
-    id: "dmarc", status: "pass", evidence,
+    id: "dmarc", status: "pass", facts: { fakes }, evidence,
     summary: policy === "reject" ? "Other mail systems are asked to reject email that pretends to be from you." : "Other mail systems are asked to treat email that pretends to be from you as suspicious.",
   };
 }
@@ -219,7 +298,7 @@ export async function checkMx(c: Client, domain: string): Promise<Finding> {
   const evidence = answer.records.join("\n");
   if (!servers.length) return unsure("mx", "We couldn't make sense of the mail server listing.", evidence);
   if (servers.every((s) => s.host === "")) {
-    return { id: "mx", status: "pass", summary: "Your domain clearly says it doesn't receive email.", evidence };
+    return { id: "mx", status: "pass", facts: { receives: false }, summary: "Your domain clearly says it doesn't receive email.", evidence };
   }
   const tried = servers.filter((s) => s.host !== "").slice(0, 3);
   const states = await Promise.all(
@@ -230,7 +309,7 @@ export async function checkMx(c: Client, domain: string): Promise<Finding> {
       return found.some((f) => f.kind === "error") ? "error" : "missing";
     }),
   );
-  if (states.includes("found")) return { id: "mx", status: "pass", summary: "Your domain lists a mail server, and it can be found.", evidence };
+  if (states.includes("found")) return { id: "mx", status: "pass", facts: { receives: true }, summary: "Your domain lists a mail server, and it can be found.", evidence };
   if (states.includes("error") || tried.length < servers.length) return unsure("mx", "Mail servers are listed, but we couldn't look them up this time.", evidence);
   return { id: "mx", status: "fix", priority: "high", advice: "mx-broken", summary: "Your listed mail servers can't be found.", evidence };
 }

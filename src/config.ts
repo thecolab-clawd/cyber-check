@@ -1,7 +1,7 @@
-export const RULES_VERSION = "2026-12-22.1";
+export const RULES_VERSION = "2026-12-22.4";
 
 export const USER_AGENT =
-  "TheColabCyberCheck/0.1 (+https://github.com/thecolab-clawd/cyber-check; free passive check requested by a visitor)";
+  "TheColabCyberCheck/0.2 (+https://github.com/thecolab-clawd/cyber-check; free passive check requested by a visitor)";
 
 export const DOH_URL = "https://cloudflare-dns.com/dns-query";
 
@@ -11,9 +11,14 @@ export const PREVIEW_SITES: readonly string[] = ["thecolab.ai", "www.thecolab.ai
 /** Domains whose owners have asked not to be checked. Covers every name under them. */
 export const OPTED_OUT: readonly string[] = [];
 
+/** True when the host, or any name above it, is on the list. */
+export const optedOut = (host: string, list: readonly string[] = OPTED_OUT): boolean => list.some((d) => host === d || host.endsWith(`.${d}`));
+
 export const LIMITS = {
   bodyBytes: 1024,
   dnsResponseBytes: 64 * 1024,
+  /** How much of a homepage we read. It is discarded as soon as the rules have run. */
+  pageBytes: 512 * 1024,
   dnsTimeoutMs: 4000,
   siteTimeoutMs: 8000,
   totalMs: 25000,
