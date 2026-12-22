@@ -1,0 +1,32 @@
+export const RULES_VERSION = "2026-12-22.1";
+
+export const USER_AGENT =
+  "TheColabCyberCheck/0.1 (+https://github.com/thecolab-clawd/cyber-check; free passive check requested by a visitor)";
+
+export const DOH_URL = "https://cloudflare-dns.com/dns-query";
+
+/** In preview, these are the only websites the checker may visit. */
+export const PREVIEW_SITES: readonly string[] = ["thecolab.ai", "www.thecolab.ai"];
+
+/** Domains whose owners have asked not to be checked. Covers every name under them. */
+export const OPTED_OUT: readonly string[] = [];
+
+export const LIMITS = {
+  bodyBytes: 1024,
+  dnsResponseBytes: 64 * 1024,
+  dnsTimeoutMs: 4000,
+  siteTimeoutMs: 8000,
+  totalMs: 25000,
+  /** DNS lookups plus website visits for one check. Workers' free plan allows 50. */
+  requests: 48,
+  /** Workers allows six open connections at once. */
+  concurrency: 5,
+  checksAtOnce: 20,
+  redirects: 4,
+  evidenceChars: 300,
+} as const;
+
+export type Mode = "production" | "preview";
+
+/** Fails safe: a missing or misspelt setting is preview. */
+export const modeFrom = (value: unknown): Mode => (value === "production" ? "production" : "preview");

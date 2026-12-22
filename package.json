@@ -1,0 +1,23 @@
+{
+  "name": "cyber-check",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A free, passive cyber check for New Zealand charities and small businesses.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "X_LOCAL_OBSERVABILITY=false X_LOCAL_EXPLORER=false WRANGLER_SEND_METRICS=false wrangler dev --ip 127.0.0.1 --port 8787",
+    "preview-proxy": "node scripts/preview-proxy.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "wrangler deploy --dry-run --outdir dist --env production",
+    "deploy": "wrangler deploy --env production"
+  },
+  "dependencies": { "tldts": "7.6.10" },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.2"
+  }
+}
