@@ -2,7 +2,7 @@ import type { Result } from "../../../src/checks/run.ts";
 import type { Area, CheckId } from "../../../src/checks/types.ts";
 import type { SoftwareReport } from "../../../src/software/types.ts";
 import type { Diorama, Layer, Mark, Station } from "../scene.ts";
-import { STATE, topFixes } from "./copy.ts";
+import { onlySmall, STATE, topFixes } from "./copy.ts";
 import { mailEnd, type End } from "./mail.ts";
 import type { Feed } from "./scan.ts";
 
@@ -45,97 +45,111 @@ export function layersFrom(s: SoftwareReport): Layer[] {
 
 export interface Direct { feed: Feed; scene: () => Diorama | null; show: (s: Partial<Shown>) => void; skipped: () => boolean; reduced: boolean; signal: AbortSignal }
 
+/** The scene's moves run in half their normal time here. The walk-through on the landing page keeps its own speed. */
+export const PACE = 0.5;
+/** How long to wait for an answer before saying so. */
+export const SLOW = 2500;
+const WAITING = "Still waiting for an answer. This one is taking a while.";
+
 /**
  * Walks through the real results in a fixed order, waiting for each one to arrive. Rejects if the check fails.
+ * A quick check takes about 15 seconds. Each beat has a set length, so the total doesn't depend on the device.
  * Skipping leaves nothing out: the scene still ends up showing every result, just without the wait.
  */
 export async function direct({ feed, scene, show, skipped, reduced, signal }: Direct): Promise<void> {
+  // With nothing moving there's less to follow, so it goes by in half the time.
   const pause = (ms: number) => (skipped() || signal.aborted ? Promise.resolve() : new Promise<void>((r) => {
     const end = () => { clearInterval(poll); clearTimeout(t); r(); };
-    const t = setTimeout(end, reduced ? ms * 0.5 : ms);
+    const t = setTimeout(end, reduced || !scene() ? ms * 0.5 : ms);
     const poll = setInterval(() => { if (skipped() || signal.aborted) end(); }, 40);
   }));
   const stop = () => { if (signal.aborted) throw new DOMException("Stopped", "AbortError"); };
-  const act = async (run: (d: Diorama) => Promise<unknown>) => { const d = scene(); if (d) await run(d); };
+  const act = async (run: (d: Diorama) => Promise<unknown>) => { const d = scene(); if (d && !signal.aborted) { d.pace(PACE); await run(d); } };
+  /** At least this long, so the words can be read even when nothing moves. */
+  const beat = async (ms: number, run: (d: Diorama) => Promise<unknown> = async () => {}) => { stop(); await Promise.all([act(run), pause(ms)]); stop(); };
+  let line = NOTHING.caption;
+  const say = (caption: string) => { line = caption; show({ caption }); };
+  const arrive = async <T,>(p: Promise<T>): Promise<T> => {
+    let late = false;
+    const t = setTimeout(() => { late = true; show({ caption: WAITING }); }, SLOW);
+    try { return await p; } finally { clearTimeout(t); if (late) show({ caption: line }); }
+  };
 
   const revealed = new Map<CheckId, Result>();
-  const plan = await feed.plan.promise;
+  const plan = await arrive(feed.plan.promise);
+  stop();
   scene()?.address(plan.host);
 
   for (const { area, caption } of STOPS) {
     const checks = plan.checks.filter((c) => c.area === area && c.runs && c.id !== "software");
     if (!checks.length) continue; // not running, so not acted out
-    show({ station: area as Station, caption, current: checks[0]!.id });
-    await Promise.all([act((d) => d.go(area as Station)), pause(500)]);
+    show({ station: area as Station, current: checks[0]!.id });
+    say(caption);
+    await beat(550, (d) => d.go(area as Station));
     void act((d) => d.sweep(area as Station));
-    await pause(400);
+    await pause(150);
     for (const [i, c] of checks.entries()) {
       show({ current: c.id });
-      const r = await feed.result(c.id).promise;
+      const r = await arrive(feed.result(c.id).promise);
       stop();
       revealed.set(c.id, r);
       show({ revealed: new Map(revealed) });
       void act((d) => d.mark(area as Station, r.status as Mark, i, checks.length));
-      // Passes go by quickly. Anything to fix gets its own moment and its own words.
-      if (r.status === "fix") { show({ caption: `To fix: ${r.title}` }); await pause(r.priority === "low" ? 620 : 1000); }
-      else await pause(r.status === "pass" ? 130 : 320);
+      // Passes go by quickly. A real fix gets longer. The list beside the scene names each one as it lands.
+      await pause(r.status === "pass" ? 90 : r.status === "fix" && r.priority !== "low" ? 280 : 150);
     }
     show({ current: null });
     if (area === "email") {
       const end = mailEnd(revealed.get("dmarc"), revealed.get("spf")), real = revealed.get("mx")?.facts?.receives === true;
       if (end !== "unknown") {
-        if (real) {
-          show({ caption: "To show what that means: here comes a real letter for you" });
-          await act((d) => d.letters("real"));
-        }
-        show({ caption: "Now a fake one, with your name on it. (We don't send any email.)" });
-        await act((d) => d.letters(ACT[end]));
-        show({ caption: LETTERS[end] });
-        await pause(1500);
+        say(`${real ? "First a real letter, then a fake one" : "Here comes a fake letter"} with your name on it. (We don't send any email.)`);
+        if (real) await beat(900, (d) => d.letters("real"));
+        await beat(real ? 1200 : 1700, (d) => d.letters(ACT[end]));
+        say(LETTERS[end]);
+        await beat(1700);
       }
     }
     if (area === "website") {
       const https = revealed.get("https")!, passes = checks.filter((c) => revealed.get(c.id)?.status === "pass").length;
       const locked = https.status === "pass" ? true : https.status === "fix" ? false : null;
-      show({ caption: locked ? "The connection is secure, so the door shuts and locks" : locked === false ? "The secure address doesn't stay secure, so the door stays open" : "We couldn't tell if the door locks" });
-      await act((d) => Promise.all([d.door(locked), d.windows(passes)]));
-      await pause(700);
+      say(locked ? "The connection is secure, so the door shuts and locks" : locked === false ? "The secure address doesn't stay secure, so the door stays open" : "We couldn't tell if the door locks");
+      await beat(1300, (d) => Promise.all([d.door(locked), d.windows(passes)]));
     }
-    if (area === "domain") {
-      await act((d) => d.seal(revealed.get("dnssec")?.status === "pass"));
-      await pause(400);
-    }
+    if (area === "domain") await beat(400, (d) => d.seal(revealed.get("dnssec")?.status === "pass"));
     stop();
   }
 
   if (plan.softwareRuns) {
-    show({ station: "software", caption: "Software: what is it built on?" });
-    await act((d) => d.go("software"));
-    const s = await feed.software.promise;
-    const r = await feed.result("software").promise;
+    show({ station: "software" });
+    say("Software: what is it built on?");
+    await beat(550, (d) => d.go("software"));
+    const s = await arrive(feed.software.promise);
+    const r = await arrive(feed.result("software").promise);
     stop();
     const layers = s ? layersFrom(s) : [];
-    show({ software: s, caption: s?.items.length ? `We could see signs of ${s.items.length} ${s.items.length === 1 ? "product" : "products"}` : s?.pageRead ? "The page didn't show what it runs on" : "We couldn't read the homepage" });
-    await act((d) => d.lift(layers));
+    show({ software: s });
+    say(s?.items.length ? `We could see signs of ${s.items.length} ${s.items.length === 1 ? "product" : "products"}` : s?.pageRead ? "The page didn't show what it runs on" : "We couldn't read the homepage");
+    await beat(1400, (d) => d.lift(layers));
     revealed.set("software", r);
     show({ revealed: new Map(revealed) });
-    await act((d) => d.mark("software", r.status as Mark));
-    await pause(1400);
-    await act((d) => d.lower());
+    await beat(500, (d) => d.mark("software", r.status as Mark));
   } else show({ software: null });
 
-  const news = await feed.news.promise;
+  const news = await arrive(feed.news.promise);
   stop();
   const n = news ? news.related.length + news.general.length : 0;
-  show({ station: "news", caption: n ? (n > 5 ? `Pinning up the first 5 of ${n} security notices` : `Pinning up ${n} recent security ${n === 1 ? "notice" : "notices"}`) : "No security notices to show right now", news: n });
-  if (n) { await act((d) => d.go("news")); await act((d) => d.pin(n)); await pause(700); }
+  const lower = (d: Diorama) => (plan.softwareRuns ? d.lower() : undefined);
+  show({ station: "news", news: n });
+  say(n ? (n > 5 ? `Pinning up the first 5 of ${n} security notices` : `Pinning up ${n} recent security ${n === 1 ? "notice" : "notices"}`) : "No security notices to show right now");
+  await beat(550, (d) => Promise.all([lower(d), n && d.go("news")]));
+  if (n) await beat(700, (d) => d.pin(n));
 
-  const report = await feed.done.promise, first = topFixes(report)[0];
+  const report = await arrive(feed.done.promise), first = topFixes(report)[0];
   // The lamps only come on when there was something good to say and nothing we had to leave open.
   const clear = report.results.some((r) => r.status === "pass") && report.results.every((r) => r.status === "pass");
   stop();
-  show({ station: "home", caption: first ? "Done. The kea has found where to start." : "Done. Here's what we found." });
-  await act((d) => d.go("home"));
-  await act((d) => d.finish(first ? (first.id === "software" ? "software" : (first.area as Station)) : null, clear));
-  await pause(500);
+  show({ station: "home" });
+  say(first && !onlySmall(report) ? "Done. The kea has found where to start." : "Done. Here's what we found.");
+  await beat(700, (d) => d.go("home"));
+  await beat(750, (d) => d.finish(first ? (first.id === "software" ? "software" : (first.area as Station)) : null, clear));
 }

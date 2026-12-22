@@ -199,11 +199,12 @@ describe("the headline", () => {
 describe("when nothing is pressing", () => {
   it("doesn't push small things as the place to start", () => {
     const small = (...ids: string[]): Report => ({ ...report, software: null, results: report.results.map((r) => ({ ...r, status: ids.includes(r.id) ? "fix" as const : "pass" as const, priority: ids.includes(r.id) ? "low" as const : null })) });
-    expect(topFixes(small("dnssec", "tlsrpt", "mtasts")).map((r) => r.id).sort()).toEqual(["mtasts", "tlsrpt"]);
-    expect(topFixes(small("dnssec"))).toEqual([]);
+    expect(topFixes(small("dnssec", "tlsrpt", "mtasts")).map((r) => r.id)).toEqual(["mtasts", "tlsrpt", "dnssec"]);
+    expect(topFixes(small("dnssec"))).toHaveLength(1);
     expect(onlySmall(small("mtasts"))).toBe(true);
     expect(onlySmall(report)).toBe(false);
     expect(asText(small("mtasts", "tlsrpt"), false)).toContain("IF YOU HAVE TIME");
+    expect(asText(small("mtasts", "tlsrpt"), false)).not.toMatch(/to fix/i);
   });
 });
 
