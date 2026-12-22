@@ -1,7 +1,7 @@
-export const RULES_VERSION = "2026-12-22.4";
+export const RULES_VERSION = "2026-12-23.1";
 
 export const USER_AGENT =
-  "TheColabCyberCheck/0.2 (+https://github.com/thecolab-clawd/cyber-check; free passive check requested by a visitor)";
+  "TheColabCyberCheck/0.3 (+https://github.com/thecolab-clawd/cyber-check; free passive check requested by a visitor)";
 
 export const DOH_URL = "https://cloudflare-dns.com/dns-query";
 
@@ -28,6 +28,13 @@ export const LIMITS = {
   concurrency: 5,
   checksAtOnce: 20,
   redirects: 4,
+  /** Pictures are extras. They only use requests the checks left over. */
+  pictureBytes: 600 * 1024,
+  pictureTimeoutMs: 5000,
+  pictureRedirects: 2,
+  /** The picture of the homepage. Starts after the page has been read. */
+  screenMs: 14000,
+  screenBytes: 700 * 1024,
   evidenceChars: 300,
 } as const;
 

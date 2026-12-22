@@ -1,10 +1,11 @@
 // Runs the real rules against a made-up organisation and saves every event, so the example on the
 // website always matches what the checker does. Run with: npm run example
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { ScanEvent } from "../src/checks/events.ts";
 import { runChecks } from "../src/checks/run.ts";
 import { loadFeeds } from "../src/feeds/store.ts";
 import { Client, type FetchLike } from "../src/net/client.ts";
+import { sendPictures, type PictureJob } from "../src/site/pictures.ts";
 
 const NAME = "harbourlane-example.org.nz"; // swapped below for a reserved name nobody can own
 const SHOWN = "harbourlane.example";
@@ -19,14 +20,14 @@ const DNS: Record<string, string[]> = {
   "A smtp.google.com": ["142.250.4.26"],
   [`NS ${NAME}`]: ["amy.ns.cloudflare.com.", "rob.ns.cloudflare.com."],
 };
-const PAGE = `<!doctype html><html lang="en-NZ"><head><title>Harbour Lane Community Trust</title>
+const PAGE = `<!doctype html><html lang="en-NZ"><head><title>Harbour Lane Community Trust</title><meta property="og:site_name" content="Harbour Lane Community Trust">
 <meta name="generator" content="WordPress 6.8.1">
 <link rel="stylesheet" href="https://${NAME}/wp-content/plugins/elementor/assets/css/frontend.min.css">
 <link rel="stylesheet" href="https://${NAME}/wp-content/themes/astra/style.css">
 <script src="https://${NAME}/wp-includes/js/jquery/jquery.min.js?ver=3.7.1"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.min.js"></script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-EXAMPLE"></script></head>
-<body><img src="http://${NAME}/wp-content/uploads/hall.jpg" alt=""></body></html>`;
+<body><img class="custom-logo" src="https://${NAME}/logo.svg" alt="Harbour Lane"><img src="http://${NAME}/wp-content/uploads/hall.jpg" alt=""></body></html>`;
 
 const fetcher: FetchLike = async (url) => {
   const u = new URL(url);
@@ -34,6 +35,8 @@ const fetcher: FetchLike = async (url) => {
     const type = u.searchParams.get("type")!, answers = DNS[`${type} ${u.searchParams.get("name")}`] ?? [];
     return Response.json({ Status: 0, AD: false, Answer: answers.map((data) => ({ type: TYPES[type], data })) });
   }
+  if (u.pathname === "/logo.svg") return new Response(readFileSync("scripts/example/logo.svg"));
+  if (u.pathname === "/favicon.ico") return new Response(null, { status: 404 });
   if (u.protocol === "http:") return new Response(null, { status: 301, headers: { location: `https://${NAME}/` } });
   const headers = new Headers({ "content-type": "text/html; charset=utf-8", "x-powered-by": "PHP/8.1.29", server: "nginx", "x-frame-options": "SAMEORIGIN" });
   headers.append("set-cookie", "visit=1; path=/");
@@ -43,6 +46,11 @@ const fetcher: FetchLike = async (url) => {
 const events: ScanEvent[] = [];
 const feeds = await loadFeeds(undefined);
 const client = new Client("production", fetcher, 25000, (n) => events.push({ t: "request", ...n, ms: 0 }));
-await runChecks(client, NAME, NAME, { mode: "production", feeds, now: new Date(feeds.attemptedAt), emit: (e) => events.push("ms" in e ? { ...e, ms: 0 } : e) });
+const emit = (e: ScanEvent) => void events.push("ms" in e ? { ...e, ms: 0 } : e);
+let job: PictureJob | null = null as PictureJob | null;
+await runChecks(client, NAME, NAME, { mode: "production", feeds, now: new Date(feeds.attemptedAt), emit, seen: (j) => { job = j; } });
+// A drawing of a made-up homepage. The source is scripts/example/home.html.
+const browser = { quickAction: async () => new Response(readFileSync("scripts/example/home.webp")) };
+if (job) await sendPictures(client, job, { browser, preview: false, emit, since: 0 });
 writeFileSync("web/public/example.json", JSON.stringify(events).replaceAll(NAME, SHOWN));
 console.log(`Saved ${events.length} events`);

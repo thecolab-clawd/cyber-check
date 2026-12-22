@@ -13,7 +13,7 @@ export default defineConfig({
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
     chunkSizeWarningLimit: 700,
-    rollupOptions: { input: { index: "web/index.html", privacy: "web/privacy.html" } },
+    rollupOptions: { input: { index: "web/index.html", privacy: "web/privacy.html", alerts: "web/alerts.html" } },
   },
   server: { proxy: { "/api": "http://127.0.0.1:8787" } },
 });

@@ -12,12 +12,15 @@ const MAX_VALUE = 8192;
 /** Their contents aren't tags to a browser running scripts, so nothing inside them loads. */
 const RAW = new Set(["script", "style", "title", "textarea", "noscript", "iframe", "noembed", "noframes", "xmp"]);
 const COMMENT_END = /--!?>/g;
-const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", colon: ":", sol: "/", period: "." };
+const ENTITIES: Record<string, string> = {
+  amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", colon: ":", sol: "/", period: ".", nbsp: " ", middot: "\u00b7", bull: "\u2022", raquo: "\u00bb", laquo: "\u00ab",
+  ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", hellip: "...", reg: "\u00ae", copy: "\u00a9", trade: "\u2122", eacute: "\u00e9",
+};
 
 const isSpace = (c: number) => c === 32 || (c >= 9 && c <= 13);
 const isLetter = (c: number) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
 
-function decode(value: string): string {
+export function decode(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));?/gi, (all, hex?: string, dec?: string, named?: string) => {
     if (named) return ENTITIES[named] ?? all;

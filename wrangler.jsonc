@@ -13,7 +13,7 @@
   "vars": { "MODE": "preview" },
   // Version data and advisory links only. Refreshed every six hours. See docs/sources.md.
   "kv_namespaces": [{ "binding": "FEEDS" }],
-  "triggers": { "crons": ["17 */6 * * *"] },
+  "triggers": { "crons": ["17 */6 * * *", "41 * * * *"] },
   "ratelimits": [
     { "name": "LIMIT_CLIENT", "namespace_id": "41001", "simple": { "limit": 10, "period": 60 } },
     { "name": "LIMIT_TARGET", "namespace_id": "41002", "simple": { "limit": 5, "period": 60 } }
@@ -21,13 +21,39 @@
   "env": {
     "production": {
       "name": "cyber-check",
-      "vars": { "MODE": "production" },
+      "vars": {
+        "MODE": "production",
+        // Both extras stay off until they are "on" here AND their block below is switched on. See docs/deploy.md.
+        "SCREENSHOTS": "off",
+        "ALERTS": "off",
+        "ALERTS_ORIGIN": "https://check.thecolab.dev",
+        "ALERTS_FROM": "alerts@check.thecolab.dev"
+      },
+      // Picture of the homepage. Remove the // to use it:
+      // "browser": { "binding": "BROWSER" },
+      // Alerts by email. Remove the // from both, and set the ALERTS_SECRET secret:
+      // "d1_databases": [{ "binding": "ALERTS_DB", "database_name": "cyber-check-alerts", "database_id": "PASTE-ID-HERE", "migrations_dir": "migrations" }],
+      // "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["alerts@check.thecolab.dev"] }],
       "kv_namespaces": [{ "binding": "FEEDS" }],
-      "triggers": { "crons": ["17 */6 * * *"] },
+      // The first refreshes notices. The second does nothing unless alerts are on.
+      "triggers": { "crons": ["17 */6 * * *", "41 * * * *"] },
       "observability": { "enabled": false },
       "ratelimits": [
         { "name": "LIMIT_CLIENT", "namespace_id": "41003", "simple": { "limit": 10, "period": 60 } },
         { "name": "LIMIT_TARGET", "namespace_id": "41004", "simple": { "limit": 5, "period": 60 } }
+      ]
+    },
+    // Everything on, for trying it on your own machine: npm run dev:all. Never deploy this one.
+    // Emails are written to the terminal, not sent. Only thecolab.ai is ever opened.
+    "local": {
+      "vars": { "MODE": "preview", "SCREENSHOTS": "on", "ALERTS": "on", "ALERTS_ORIGIN": "http://127.0.0.1:8787", "ALERTS_FROM": "alerts@check.example", "ALERTS_SECRET": "only-for-this-machine-not-a-real-secret" },
+      "kv_namespaces": [{ "binding": "FEEDS" }],
+      "browser": { "binding": "BROWSER" },
+      "d1_databases": [{ "binding": "ALERTS_DB", "database_name": "cyber-check-local", "database_id": "local", "migrations_dir": "migrations" }],
+      "send_email": [{ "name": "EMAIL" }],
+      "ratelimits": [
+        { "name": "LIMIT_CLIENT", "namespace_id": "41005", "simple": { "limit": 60, "period": 60 } },
+        { "name": "LIMIT_TARGET", "namespace_id": "41006", "simple": { "limit": 30, "period": 60 } }
       ]
     }
   }

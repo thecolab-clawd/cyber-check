@@ -13,10 +13,11 @@ import { pathToFileURL } from "node:url";
 const MAX_BODY = 1024;
 const READ = ["GET", "HEAD"];
 const ALLOWED = new Map([
-  ...["/", "/index.html", "/privacy", "/privacy.html", "/example.json", "/api/config",
+  ...["/", "/index.html", "/privacy", "/privacy.html", "/alerts", "/alerts.html", "/example.json", "/api/config",
     "/assets/logo-320.png", "/assets/logo-light-320.png", "/assets/favicon-32.png", "/assets/favicon-192.png",
     "/assets/apple-touch-icon.png", "/assets/miniature.webp", "/assets/inter-latin.woff2", "/assets/playfair-display-latin.woff2"].map((p) => [p, READ]),
   ["/api/check", ["POST"]],
+  ...["signup", "confirm", "manage", "verify", "renew", "stop", "block"].map((p) => [`/api/alerts/${p}`, ["POST"]]),
 ]);
 /** The built scripts and styles, by exact name. Read once, so a rebuild needs a restart. */
 export const builtFiles = (dir) => {

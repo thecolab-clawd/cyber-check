@@ -267,6 +267,23 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
   signBoard.add(box(2.56, 0.52, 0.12, M.slate, 0.07), at(signFace, 0, 0, 0.064));
   hall.add(at(signBoard, 0, H - 0.16, D / 2 + 0.1));
 
+  // ---------- the site's own logo, on a plaque in the gable ----------
+  const plaque = new Group();
+  plaque.visible = false;
+  hall.add(at(plaque, 0, H + 0.5, D / 2 + 0.04));
+
+  // ---------- the site's front page, on a big board beside the hall ----------
+  const hoarding = new Group(), BW = 3.3, BH = (BW * 10) / 16, BAR = 0.24;
+  hoarding.visible = false;
+  hoarding.rotation.y = 0.42;
+  world.add(at(hoarding, -3.35, 0.02, -1.75));
+  const page = board(1280, 896, () => {});
+  {
+    const face = new Mesh(new PlaneGeometry(BW, BH + BAR), new MeshBasicMaterial({ map: page.tex }));
+    const y = 1.15 + (BH + BAR) / 2;
+    hoarding.add(at(rod(0.07, 1.4, M.slate), -BW * 0.36, 0.7, -0.05), at(rod(0.07, 1.4, M.slate), BW * 0.36, 0.7, -0.05), at(box(BW + 0.16, BH + BAR + 0.16, 0.14, M.slate, 0.07), 0, y, 0), at(face, 0, y, 0.073));
+  }
+
   // ---------- foundations: software ----------
   const layers = new Group();
   world.add(at(layers, 0, 0.08, -0.55));
@@ -470,9 +487,10 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
       root.add(merged);
     }
   };
-  still(hall, [doors[0], doors[1], padlock]);
+  still(hall, [doors[0], doors[1], padlock, plaque]);
   still(kea, [keaBody]); still(keaHead, []);
-  still(world, [hall, layers, boxBody, basket, shield, realLetter, fakeLetter, seal, kea, ...clouds, ...trees, ...papers]);
+  still(hoarding, []);
+  still(world, [hall, layers, hoarding, boxBody, basket, shield, realLetter, fakeLetter, seal, kea, ...clouds, ...trees, ...papers]);
   clouds.forEach((c) => still(c, [])); trees.forEach((t) => still(t, []));
 
   // ---------- the scan light ----------
@@ -532,8 +550,8 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     email: { x: -3.35, y: 1.55, z: 1.9, yaw: -0.62, pitch: 0.24, span: 6.8 },
     website: { x: 0.2, y: 2.3, z: 0.4, yaw: 0.34, pitch: 0.22, span: 9.8 },
     domain: { x: 3.3, y: 2.05, z: 1.4, yaw: 0.78, pitch: 0.2, span: 7 },
-    software: { x: 0, y: 3.0, z: -0.3, yaw: 0.36, pitch: 0.24, span: 11.4 },
-    news: { x: 3.7, y: 1.95, z: -1.0, yaw: 1.24, pitch: 0.2, span: 7.4 },
+    software: { x: 0, y: 3.3, z: -0.3, yaw: 0.36, pitch: 0.24, span: 12 },
+    news: { x: 3.7, y: 2.25, z: -1.0, yaw: 1.24, pitch: 0.2, span: 7.4 },
   };
   const SIDES = ["left", "right", "top", "bottom"] as const;
   let view = { w: 1, h: 1, left: 0, right: 0, top: 0, bottom: 0 }, goal = { ...view };
@@ -554,8 +572,10 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     const dx = (view.right - view.left) / 2, dy = (view.bottom - view.top) / 2;
     camera.setViewOffset(view.w, view.h, dx, dy, view.w, view.h);
   }
-  const shoot = (s: Station, dur = 1.25) => {
-    const a = { ...cam }, b = SHOTS[s];
+  /** Close enough to read the logo and see the page. */
+  const FRONT: Record<"page" | "logo", Cam> = { page: { x: -1.75, y: 2.2, z: 0.2, yaw: 0.26, pitch: 0.14, span: 8.2 }, logo: { x: 0, y: 2.35, z: 0.8, yaw: 0.2, pitch: 0.14, span: 5.4 } };
+  const shoot = (s: Station | Cam, dur = 1.25) => {
+    const a = { ...cam }, b = typeof s === "string" ? SHOTS[s] : s;
     return tween(dur, (v) => { for (const k of Object.keys(b) as (keyof Cam)[]) cam[k] = lerp(a[k], b[k], v); });
   };
 
@@ -564,7 +584,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
   function wake() { dirty = Math.max(dirty, 2); if (!raf && ready && alive && visible) raf = requestAnimationFrame(frame); }
   function frame(now: number) {
     raf = 0;
-    const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000 || 0.016));
     const real = now - last;
     last = now;
     clock += dt;
@@ -650,6 +670,41 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
       await Promise.all([shoot(s, s === "home" ? 1.4 : 1.1), hop(s)]);
     },
     sweep,
+    async front(page: boolean) {
+      for (const list of Object.values(placed)) for (const g of list) g.visible = false;
+      await Promise.all([shoot(FRONT[page ? "page" : "logo"], 1.0), hop("website")]);
+    },
+    /** Pixels we drew ourselves. A pale logo gets a dark plaque so it still shows. */
+    async logo(art: HTMLCanvasElement, pale: boolean) {
+      const shape = art.width / art.height, h = Math.min(0.5, 1.26 / shape), w = h * shape;
+      plaque.traverse((o) => { if (o instanceof Mesh) { o.geometry.dispose(); const m = (o.material as MeshBasicMaterial); if (m.map) { m.map.dispose(); m.dispose(); } } });
+      plaque.clear();
+      const px = 512, tw = shape >= 1 ? px : Math.round(px * shape), th = shape >= 1 ? Math.round(px / shape) : px;
+      const b = board(tw, th, (g) => { g.fillStyle = pale ? C.ink : "#fff"; g.fillRect(0, 0, tw, th); g.imageSmoothingQuality = "high"; g.drawImage(art, 0, 0, tw, th); });
+      b.paint();
+      plaque.add(box(w + 0.32, h + 0.28, 0.1, pale ? M.ink : M.white, 0.05), at(new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map: b.tex })), 0, 0, 0.053));
+      plaque.visible = true;
+      await tween(0.6, (v) => { plaque.scale.setScalar(Math.max(0.001, v)); plaque.position.z = D / 2 + 0.04 + (1 - v) * 0.8; }, back);
+    },
+    /** Shown inside a plain browser window, with the address we opened. */
+    async board(art: HTMLCanvasElement) {
+      page.paint((g, w, h) => {
+        const bar = 90;
+        g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+        g.fillStyle = "#E3DED3"; g.fillRect(0, 0, w, bar);
+        ["#7F93A5", "#7F93A5", "#7F93A5"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(46 + i * 40, bar / 2, 11, 0, 7); g.fill(); });
+        g.fillStyle = "#fff"; g.beginPath(); g.roundRect(190, 17, w - 230, bar - 34, 28); g.fill();
+        g.fillStyle = C.ink; g.textAlign = "left"; g.textBaseline = "middle";
+        g.fillText(fitText(g, address, w - 300, 38, 24, (px) => `500 ${px}px ${SANS}`), 222, bar / 2 + 2);
+        // Fills the space from the top, as a browser would. Anything that doesn't fit is cut off.
+        const s = Math.max(w / art.width, (h - bar) / art.height), aw = art.width * s, ah = art.height * s;
+        g.save(); g.beginPath(); g.rect(0, bar, w, h - bar); g.clip();
+        g.imageSmoothingQuality = "high"; g.drawImage(art, (w - aw) / 2, bar, aw, ah);
+        g.restore();
+      });
+      hoarding.visible = true;
+      await tween(0.75, (v) => { hoarding.scale.set(1, Math.max(0.001, v), 1); hoarding.rotation.x = (1 - v) * -0.5; }, back);
+    },
     /** `i` of `n`: each marker has its own place from the start, so they never slide over each other. */
     async mark(s: Station, m: Mark, i = 0, n = 1) {
       const list = (placed[s] ??= []);
@@ -818,6 +873,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
       tokens.clear(); layers.clear(); spin.length = 0;
       for (const k of Object.keys(placed)) delete placed[k as Station];
       hall.position.y = 0.08;
+      plaque.visible = hoarding.visible = false;
       setDoors(0.75);
       padlock.visible = seal.visible = shield.visible = realLetter.visible = fakeLetter.visible = curtain.visible = false;
       shieldMat.opacity = 0; basket.scale.setScalar(0.001); flag.rotation.x = Math.PI / 2; inside.intensity = 0; flying = false;

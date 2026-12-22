@@ -58,6 +58,22 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   const stop = () => { if (signal.aborted) throw new DOMException("Stopped", "AbortError"); };
   const act = async (run: (d: Diorama) => Promise<unknown>) => { const d = scene(); if (d) await run(d); };
 
+  /** Puts up the site's own logo and front page once they've arrived. Whatever hasn't is left for the next stop. */
+  let up = { logo: false, page: false };
+  const dress = async (beat: boolean) => {
+    const { logo, icon, screen, cover } = feed.shots;
+    const sign = !up.logo && (logo ?? icon), page = !up.page && (screen ?? cover);
+    if (!sign && !page) return;
+    up = { logo: up.logo || !!sign, page: up.page || !!page };
+    const put = (d: Diorama) => Promise.all([sign && d.logo(sign.canvas, sign.pale), page && d.board(page.canvas)]);
+    if (!beat || !scene()) return void act(put);
+    show({ caption: page ? (page.kind === "screen" ? "Here's your front page, as a visitor sees it" : "Here's the picture your page asks others to share") : sign && sign.kind === "logo" ? (sign.sure ? "Your logo goes up over the door" : "This looks like your logo, so up it goes") : "Your site's icon goes up over the door", current: null });
+    await act((d) => d.front(!!page));
+    await act(put);
+    await pause(page ? 1500 : 800);
+    stop();
+  };
+
   const revealed = new Map<CheckId, Result>();
   const plan = await feed.plan.promise;
   scene()?.address(plan.host);
@@ -65,6 +81,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   for (const { area, caption } of STOPS) {
     const checks = plan.checks.filter((c) => c.area === area && c.runs && c.id !== "software");
     if (!checks.length) continue; // not running, so not acted out
+    await dress(true);
     show({ station: area as Station, caption, current: checks[0]!.id });
     await Promise.all([act((d) => d.go(area as Station)), pause(500)]);
     void act((d) => d.sweep(area as Station));
@@ -108,6 +125,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
     stop();
   }
 
+  await dress(true);
   if (plan.softwareRuns) {
     show({ station: "software", caption: "Software: what is it built on?" });
     await act((d) => d.go("software"));
@@ -130,6 +148,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   show({ station: "news", caption: n ? (n > 5 ? `Pinning up the first 5 of ${n} security notices` : `Pinning up ${n} recent security ${n === 1 ? "notice" : "notices"}`) : "No security notices to show right now", news: n });
   if (n) { await act((d) => d.go("news")); await act((d) => d.pin(n)); await pause(700); }
 
+  await dress(false);
   const report = await feed.done.promise, first = topFixes(report)[0];
   // The lamps only come on when there was something good to say and nothing we had to leave open.
   const clear = report.results.some((r) => r.status === "pass") && report.results.every((r) => r.status === "pass");

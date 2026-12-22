@@ -1,17 +1,24 @@
 import { LIMITS, modeFrom, optedOut, PREVIEW_SITES, RULES_VERSION } from "./config.ts";
+import { Alerts, type Answer } from "./alerts/service.ts";
+import { ALERTS_CRON, alertsReady, alertsSetUp, CONSENT_VERSION, type AlertsEnv } from "./alerts/settings.ts";
 import type { ScanEvent } from "./checks/events.ts";
 import { runChecks } from "./checks/run.ts";
 import { isStale, loadFeeds, refreshAndSave } from "./feeds/store.ts";
 import { Client, type FetchLike } from "./net/client.ts";
+import { sendPictures, type PictureJob } from "./site/pictures.ts";
+import type { ScreenBrowser } from "./site/screen.ts";
 import { parseInput } from "./net/hostname.ts";
 import { parseIPv6 } from "./net/ip.ts";
 
-export interface Env {
+export interface Env extends AlertsEnv {
   MODE?: string;
   LIMIT_CLIENT?: RateLimit;
   LIMIT_TARGET?: RateLimit;
   /** Public version data and advisory links. Never anything about a checked site. */
   FEEDS?: KVNamespace;
+  /** "on" shows a picture of the homepage during a check. Needs BROWSER as well. See docs/deploy.md. */
+  SCREENSHOTS?: string;
+  BROWSER?: ScreenBrowser;
 }
 
 const HEADERS = {
@@ -49,6 +56,51 @@ export function callerKey(address: string | null): string {
   return groups ? groups.slice(0, 4).map((g) => g.toString(16)).join(":") : address;
 }
 
+/** Reads a small JSON object, or says why not. */
+async function readJson(request: Request): Promise<Record<string, unknown> | Response> {
+  // Requiring JSON means another website can't make a visitor's browser start checks or sign-ups.
+  if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) return json({ error: "Send JSON." }, 415);
+  const text = await readSmallBody(request);
+  if (text === null) return json({ error: "That's too long." }, 413);
+  try {
+    const body: unknown = JSON.parse(text);
+    if (typeof body === "object" && body !== null && !Array.isArray(body)) return body as Record<string, unknown>;
+  } catch { /* falls through */ }
+  return json({ error: "Send JSON." }, 400);
+}
+
+const ACTIONS = ["confirm", "manage", "verify", "renew", "stop", "block"] as const;
+
+/** Everything under /api/alerts/. When alerts are off only stopping still works, for people who signed up before. */
+async function alerts(request: Request, env: Env, fetcher: FetchLike, later: Later, now: () => number): Promise<Response> {
+  const url = new URL(request.url), what = url.pathname.slice("/api/alerts/".length);
+  const on = what === "stop" || what === "block" ? alertsSetUp(env) : alertsReady(env);
+  if (!on || !env.LIMIT_CLIENT) return json({ error: "Not found." }, 404);
+  const service = await Alerts.open({ on, mode: modeFrom(env.MODE), fetcher, feeds: env.FEEDS, now });
+  const reply = (a: Answer) => json(a.body, a.status);
+  try {
+    // The unsubscribe button built into email apps. It posts a form, and some open the link instead.
+    if (what === "stop" && url.searchParams.has("t")) {
+      const t = url.searchParams.get("t")!;
+      if (request.method === "GET") return new Response(null, { status: 303, headers: { ...HEADERS, location: `${on.origin}/alerts#stop=${encodeURIComponent(t)}` } });
+      if (request.method === "POST") return reply(await service.stop(t));
+    }
+    if (request.method !== "POST") return json({ error: "Use POST." }, 405, { allow: "POST" });
+    if (!(await env.LIMIT_CLIENT.limit({ key: `alerts:${callerKey(request.headers.get("cf-connecting-ip"))}` })).success) return busy();
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    if (what === "signup") {
+      const { answer, work } = service.signup(body);
+      if (work) later(work().catch(() => {}));
+      return reply(answer);
+    }
+    const action = ACTIONS.find((a) => a === what);
+    return action ? reply(await service[action](body.token)) : json({ error: "Not found." }, 404);
+  } catch {
+    return json({ error: "Something went wrong at our end. Try again in a few minutes." }, 500);
+  }
+}
+
 /** Checks in progress on this machine. A backstop for when many callers arrive at once. */
 let running: number[] = [];
 
@@ -57,34 +109,25 @@ const busy = () => json({ error: "That's a lot of checks in a short time. Wait a
 type Later = (work: Promise<unknown>) => void;
 const plainFetch: FetchLike = (u, i) => fetch(u, i);
 
-export async function handle(request: Request, env: Env, fetcher: FetchLike = plainFetch, later: Later = () => {}): Promise<Response> {
+export async function handle(request: Request, env: Env, fetcher: FetchLike = plainFetch, later: Later = () => {}, now: () => number = Date.now): Promise<Response> {
   const mode = modeFrom(env.MODE);
   const path = new URL(request.url).pathname;
 
   if (path === "/api/config" && request.method === "GET") {
     // A backup for the timer in wrangler.jsonc. Never held up by it, and never in the middle of a check.
     if (env.FEEDS) later(loadFeeds(env.FEEDS).then((f) => (isStale(f, new Date()) ? refreshAndSave(env.FEEDS, fetcher, new Date()) : null)).catch(() => {}));
-    return json({ mode, previewSites: mode === "preview" ? PREVIEW_SITES : [], rulesVersion: RULES_VERSION });
+    return json({ mode, previewSites: mode === "preview" ? PREVIEW_SITES : [], rulesVersion: RULES_VERSION, screenshots: env.SCREENSHOTS === "on" && !!env.BROWSER, alerts: alertsReady(env) ? { version: CONSENT_VERSION } : null });
   }
+  if (path.startsWith("/api/alerts/")) return alerts(request, env, fetcher, later, now);
   if (path !== "/api/check") return json({ error: "Not found." }, 404);
   if (request.method !== "POST") return json({ error: "Use POST." }, 405, { allow: "POST" });
-  // Requiring JSON means another website can't make a visitor's browser start checks.
-  if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) return json({ error: "Send JSON." }, 415);
-
   // Without limits the checker could be used to pester other sites, so it stays shut.
   if (!env.LIMIT_CLIENT || !env.LIMIT_TARGET) return json({ error: "The checker isn't available right now." }, 503);
   const caller = callerKey(request.headers.get("cf-connecting-ip"));
   if (!(await env.LIMIT_CLIENT.limit({ key: caller })).success) return busy();
 
-  const text = await readSmallBody(request);
-  if (text === null) return json({ error: "That's too long." }, 413);
-  let body: { address?: unknown; permission?: unknown } | null;
-  try {
-    body = JSON.parse(text) as typeof body;
-  } catch {
-    return json({ error: "Send JSON." }, 400);
-  }
-  if (typeof body !== "object" || body === null) return json({ error: "Send JSON." }, 400);
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
   const target = parseInput(body.address);
   if (!target.ok) return json({ error: target.reason }, 400);
   if (optedOut(target.host)) return json({ error: "The owner of this address has asked us not to check it." }, 403);
@@ -97,7 +140,7 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
 
   // Kept as start times, because a check may never finish if the visitor leaves.
   const started = Date.now();
-  running = running.filter((t) => started - t < LIMITS.totalMs + 5000);
+  running = running.filter((t) => started - t < LIMITS.totalMs + LIMITS.screenMs + 5000);
   if (running.length >= LIMITS.checksAtOnce) return busy();
   running.push(started);
 
@@ -108,15 +151,21 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
   const gone = new AbortController();
   writer.closed.catch(() => gone.abort());
   const send = (e: ScanEvent) => void writer.write(encoder.encode(`${JSON.stringify(e)}\n`)).catch(() => {});
+  let finished = false;
   const work = (async () => {
     try {
       const feeds = await loadFeeds(env.FEEDS).catch(() => null);
       const t0 = Date.now();
       const client = new Client(mode, fetcher, LIMITS.totalMs, (n) => send({ t: "request", ...n, ms: Date.now() - t0 }), gone.signal);
-      const report = await runChecks(client, target.host, target.domain, { mode, shared: target.shared, feeds, emit: send });
+      let job: PictureJob | null = null as PictureJob | null;
+      const report = await runChecks(client, target.host, target.domain, { mode, shared: target.shared, feeds, emit: send, seen: (j) => { job = j; } });
       if (!report) send({ t: "error", error: "We couldn't find that domain. Check the spelling." });
+      else if (job) {
+        finished = true;
+        await sendPictures(client, job, { ...(env.SCREENSHOTS === "on" && env.BROWSER ? { browser: env.BROWSER } : {}), preview: mode === "preview", emit: send, since: t0, gone: gone.signal });
+      }
     } catch {
-      send({ t: "error", error: "Something went wrong at our end. Try again in a few minutes." });
+      if (!finished) send({ t: "error", error: "Something went wrong at our end. Try again in a few minutes." });
     } finally {
       const i = running.indexOf(started);
       if (i >= 0) running.splice(i, 1);
@@ -127,7 +176,16 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
   return new Response(readable, { headers: { "content-type": "application/x-ndjson; charset=utf-8", ...HEADERS } });
 }
 
+export async function runAlerts(env: Env, fetcher: FetchLike, now: () => number = Date.now) {
+  const on = alertsSetUp(env);
+  if (!on) return null;
+  const service = await Alerts.open({ on, mode: modeFrom(env.MODE), fetcher, feeds: env.FEEDS, now });
+  if (alertsReady(env)) return service.run();
+  await service.tidy();
+  return null;
+}
+
 export default {
   fetch: (request, env, ctx) => handle(request, env, plainFetch, (p) => ctx.waitUntil(p)),
-  scheduled: (_event, env, ctx) => ctx.waitUntil(refreshAndSave(env.FEEDS, plainFetch, new Date())),
+  scheduled: (event, env, ctx) => ctx.waitUntil(event.cron === ALERTS_CRON ? runAlerts(env, plainFetch) : refreshAndSave(env.FEEDS, plainFetch, new Date())),
 } satisfies ExportedHandler<Env>;

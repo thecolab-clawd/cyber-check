@@ -1,6 +1,7 @@
 import { DOH_URL, LIMITS, optedOut, PREVIEW_SITES, USER_AGENT, type Mode } from "../config.ts";
 import { validateHost } from "./hostname.ts";
 import { isPublicAddress } from "./ip.ts";
+import { readPicture, type Picture } from "../site/image.ts";
 import { tidy } from "./tidy.ts";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -49,6 +50,28 @@ async function readCapped(res: Response, max: number): Promise<string | null> {
   }
 }
 
+/** Null when it's bigger than `max`. */
+async function readBytes(res: Response, max: number): Promise<Uint8Array | null> {
+  if (!res.body) return null;
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return all;
+}
+
 /** Reads at most `max` bytes and says whether there was more. Used for homepages, which can be any size. */
 async function readStart(res: Response, max: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: "", truncated: false };
@@ -69,7 +92,7 @@ async function readStart(res: Response, max: number): Promise<{ text: string; tr
   }
 }
 
-export type RequestNote = { n: number; kind: "dns" | "visit"; what: string; state: "start" | "done" | "failed" };
+export type RequestNote = { n: number; kind: "dns" | "visit" | "picture"; what: string; state: "start" | "done" | "failed" };
 
 /**
  * Every outgoing request for one check goes through here, so the limits and
@@ -104,7 +127,7 @@ export class Client {
   }
 
   /** Runs one request with the shared limits. Throws when a limit is reached. */
-  private async limited<T>(kind: "dns" | "visit", what: string, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async limited<T>(kind: RequestNote["kind"], what: string, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.used >= LIMITS.requests) throw new Error("request limit");
     const n = ++this.used;
     if (this.active >= LIMITS.concurrency) await new Promise<void>((go) => this.waiting.push(go));
@@ -178,6 +201,42 @@ export class Client {
     if (addresses.some((a) => !isPublicAddress(a))) return "blocked";
     if (answers.some((a) => a.kind === "error")) return "error";
     return addresses.length ? "public" : "none";
+  }
+
+  /** True when we may open this name and every address behind it is public. */
+  async mayOpen(host: string): Promise<boolean> {
+    const target = validateHost(host);
+    if (!target.ok || target.host !== host || optedOut(host) || !this.canVisit(host)) return false;
+    return (await this.addressState(host).catch(() => "error")) === "public";
+  }
+
+  /** Requests this check can still make. */
+  get left(): number { return LIMITS.requests - this.used; }
+
+  /**
+   * Fetches one picture the homepage itself points to. Sites often keep these on another company's
+   * servers, so any public host is allowed, but each hop gets the same checks as a visit.
+   */
+  async picture(startUrl: string): Promise<Picture | null> {
+    try {
+      let url = new URL(startUrl);
+      for (let i = 0; i <= LIMITS.pictureRedirects; i++) {
+        if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") return null;
+        if (!(await this.mayOpen(url.hostname))) return null;
+        url.hash = "";
+        const href = url.href;
+        const got = await this.limited("picture", `https://${url.hostname}/`, LIMITS.pictureTimeoutMs, async (signal) => {
+          const res = await this.fetcher(href, { method: "GET", headers: { "user-agent": USER_AGENT, accept: "image/*" }, redirect: "manual", signal });
+          const bytes = res.status === 200 ? await readBytes(res, LIMITS.pictureBytes) : null;
+          if (!bytes) await res.body?.cancel().catch(() => {});
+          return { status: res.status, location: res.headers.get("location"), bytes };
+        });
+        if (got.bytes) return readPicture(got.bytes);
+        if (![301, 302, 303, 307, 308].includes(got.status) || !got.location) return null;
+        url = new URL(got.location, url);
+      }
+    } catch { /* A missing picture never matters. */ }
+    return null;
   }
 
   /**

@@ -1,5 +1,6 @@
 import type { ScanEvent } from "../../../src/checks/events.ts";
 import type { Report, Result } from "../../../src/checks/run.ts";
+import { develop, type Shot, type Shots } from "./pictures.ts";
 import type { CheckId } from "../../../src/checks/types.ts";
 
 type Plan = Extract<ScanEvent, { t: "plan" }>;
@@ -13,6 +14,11 @@ export class Feed {
   done = later<Report>();
   private readonly results = new Map<CheckId, Later<Result>>();
   requests: RequestLine[] = [];
+  /** What the site calls itself and looks like. Extras: nothing ever waits for these. */
+  site: { name: string | null; title: string | null } | null = null;
+  shots: Shots = {};
+  private closed = false;
+  private checked = false;
   /** Real time taken, in milliseconds. */
   took = 0;
 
@@ -28,7 +34,9 @@ export class Feed {
   }
 
   push(e: ScanEvent) {
-    if ("ms" in e) this.took = Math.max(this.took, e.ms);
+    // Pictures can still be on their way after the report, and they aren't part of the checking.
+    if ("ms" in e && !this.checked) this.took = Math.max(this.took, e.ms);
+    if (e.t === "done") this.checked = true;
     switch (e.t) {
       case "plan": this.plan.resolve(e); if (!e.softwareRuns) this.software.resolve(null); break;
       case "request": {
@@ -36,6 +44,8 @@ export class Feed {
         if (i < 0) this.requests = [...this.requests, e]; else this.requests = this.requests.with(i, e);
         break;
       }
+      case "site": this.site = { name: e.name, title: e.title }; break;
+      case "picture": void develop(e).then((s) => this.add(s)); break;
       case "result": this.result(e.result.id).resolve(e.result); break;
       case "software": this.software.resolve(e.software); break;
       case "news": this.news.resolve(e.news); break;
@@ -43,6 +53,19 @@ export class Feed {
       case "error": this.fail(new Error(e.error)); break;
     }
     this.changed();
+  }
+
+  private add(s: Shot | null) {
+    if (!s) return;
+    if (this.closed) return URL.revokeObjectURL(s.url);
+    this.shots = { ...this.shots, [s.kind]: s };
+    this.changed();
+  }
+  /** Lets go of the pictures when another check starts or the page goes back to the beginning. */
+  close() {
+    this.closed = true;
+    for (const s of Object.values(this.shots)) URL.revokeObjectURL(s.url);
+    this.shots = {};
   }
 
   fail(e: Error) {
