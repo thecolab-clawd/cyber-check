@@ -68,4 +68,4 @@ Needs the Workers Paid plan (from US$5 a month), because Cloudflare only [sends 
 - Check the emails don't land in junk, and that Gmail's own unsubscribe button works.
 - Leave one sign-up on overnight, then open its link. "Last looked" should show a time.
 
-**To switch it off:** set `"ALERTS": "off"` and deploy. Sign-ups, checks and emails stop. Unsubscribe links and the hourly clean-up of unfinished sign-ups keep working, as long as the database, email and secret stay in place. People who had alerts stay in the database, so don't leave it paused for long. If it's for good, delete the lot: `npx wrangler d1 delete cyber-check-alerts`. A deleted list means old unsubscribe links stop working, but no more emails can be sent.
+**To switch it off:** set `"ALERTS": "off"` and deploy. Sign-ups, checks and emails stop. People can still see, renew and stop their alerts, as long as the database, email and secret stay in place. The hourly clean-up keeps running, and deletes everyone after about 60 days off. If it's for good, delete the lot: `npx wrangler d1 delete cyber-check-alerts`. A deleted list means old unsubscribe links stop working, but no more emails can be sent.

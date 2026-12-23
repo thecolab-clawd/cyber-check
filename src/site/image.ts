@@ -80,7 +80,7 @@ export function plainSvg(text: string): boolean {
     const [, closing, name, attrs = "", self, words] = m;
     if (closing) { if (open.pop() !== closing.toLowerCase()) return false; continue; }
     if (words !== undefined) {
-      if (open.at(-1) === "style") { if (farUrl(words) || /clip-path|mask|filter|animation/i.test(words)) return false; }
+      if (open.at(-1) === "style") { if (words.includes("&") || farUrl(words) || /clip-path|mask|filter|animation/i.test(words)) return false; }
       else if (words.trim() && open.at(-1) !== "title" && open.at(-1) !== "desc") return false;
       continue;
     }
@@ -100,13 +100,30 @@ export function plainSvg(text: string): boolean {
   return tags > 0 && open.length === 0;
 }
 
+/** Each frame has its own size and place, and a big one could stretch the whole picture. */
+function gifFits(b: Uint8Array): boolean {
+  const w = u16le(b, 6), h = u16le(b, 8), table = (flags: number) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0);
+  if (!fits(w, h)) return false;
+  let at = 13 + table(b[10]!), frames = 0;
+  const skip = () => { while (at < b.length && b[at]) at += b[at]! + 1; at++; };
+  while (at < b.length) {
+    if (b[at] === 0x3b) return frames > 0;
+    if (b[at] === 0x21) { at += 2; skip(); continue; }
+    if (b[at] !== 0x2c || at + 10 > b.length || ++frames > 500) return false;
+    if (u16le(b, at + 1) + u16le(b, at + 5) > w || u16le(b, at + 3) + u16le(b, at + 7) > h) return false;
+    at += 11 + table(b[at + 9]!);
+    skip();
+  }
+  return frames > 0; // some files leave off the ending
+}
+
 /** Null means we don't recognise it, or it's one we won't pass on. */
 export function readPicture(bytes: Uint8Array): Picture | null {
   if (bytes.length < 24) return null;
   const as = (type: ImageType, ok: boolean): Picture | null => (ok ? { type, bytes } : null);
   if (isPng(bytes)) return as("image/png", pngFits(bytes));
   if (u16(bytes, 0) === 0xffd8) return as("image/jpeg", jpegFits(bytes));
-  if (/^GIF8[79]a$/.test(ascii(bytes, 0, 6))) return as("image/gif", fits(u16le(bytes, 6), u16le(bytes, 8)));
+  if (/^GIF8[79]a$/.test(ascii(bytes, 0, 6))) return as("image/gif", gifFits(bytes));
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return as("image/webp", webpFits(bytes));
   if (u32(bytes, 0) === 0x00000100) return as("image/x-icon", icoFits(bytes));
   if (bytes.length > SVG_MAX) return null;

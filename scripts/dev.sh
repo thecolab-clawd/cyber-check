@@ -12,7 +12,7 @@ fi
 state=$(mktemp -d "$base/cyber-check.XXXXXX")
 trap 'rm -rf "$state"' EXIT
 trap 'kill "$app" 2>/dev/null' INT TERM HUP
-# "npm run dev:all" also needs the alerts tables. Emails are only written to the terminal.
+# "npm run dev:all" also needs the alerts tables. Emails are saved to a file, and the terminal says where.
 if [ "$EVERYTHING" = yes ]; then
   node_modules/.bin/wrangler d1 migrations apply ALERTS_DB --local --env local --persist-to "$state"
   set -- --env local --test-scheduled "$@"

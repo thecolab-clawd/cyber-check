@@ -6,8 +6,10 @@ export const ALERTS = {
   every: 7 * DAY, /** A change is looked at again before we email anyone. */ again: 6 * HOUR, retry: DAY,
   renewAfter: 180 * DAY, renewGrace: 30 * DAY,
   /** The same check doesn't set off another email within this time. */ quiet: 30 * DAY,
-  /** Sign-up emails a day: to one mailbox, to one email domain, and altogether. */
-  perMailbox: 2, perMailDomain: 20, perDay: 300,
+  /** With alerts switched off this long, everything goes. */ paused: 60 * DAY,
+  /** Sign-up emails a day: to one mailbox, to one email domain (not shared ones such as Gmail), from one internet address, and altogether. */
+  perMailbox: 2, perMailDomain: 20, perCaller: 10, perDay: 300,
+  /** Emails that fail in a row, a day apart, before we delete the sign-up. */ unsent: 8,
   /** Sites looked at in one hourly run, and when to stop starting new ones. */
   perRun: 20, dnsPerRun: 60, runMs: 10 * 60_000,
 } as const;

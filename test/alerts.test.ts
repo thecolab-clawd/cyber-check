@@ -17,22 +17,23 @@ const BAD: Dns = { ...GOOD, "_dmarc.trust.nz TXT": [] };
 
 function setup() {
   const { db, rows } = d1();
-  let now = Date.parse("2026-12-23T00:00:00Z"), dns: Dns = { ...GOOD }, broken = false;
+  let now = Date.parse("2026-12-23T00:00:00Z"), dns: Dns = { ...GOOD }, broken = false, ip = "203.0.113.200", before: (() => Promise<unknown>) | null = null;
   const sent: Message[] = [], asked: string[] = [];
   const env: Env = {
     MODE: "production", LIMIT_CLIENT: allow, LIMIT_TARGET: allow, ALERTS: "on", ALERTS_DB: db, ALERTS_SECRET: SECRET, ALERTS_FROM: "alerts@check.nz", ALERTS_ORIGIN: "https://check.nz",
     EMAIL: { send: async (m) => { if (broken) throw new Error("bounced"); sent.push(m); } },
   };
-  const fetcher = (u: string, i: RequestInit) => { asked.push(u); return world(dns).fetcher(u, i); };
+  const fetcher = async (u: string, i: RequestInit) => { asked.push(u); const f = before; before = null; if (f) await f(); return world(dns).fetcher(u, i); };
   const call = async (what: string, body: unknown, init: RequestInit = {}) => {
     const jobs: Promise<unknown>[] = [];
-    const res = await handle(new Request(`https://other-host.nz/api/alerts/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), ...init }), env, fetcher, (p) => jobs.push(p), () => now);
+    const res = await handle(new Request(`https://other-host.nz/api/alerts/${what}`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify(body), ...init }), env, fetcher, (p) => jobs.push(p), () => now);
     await Promise.all(jobs);
     return { status: res.status, body: (res.headers.get("content-type") ?? "").includes("json") ? await res.json() as any : null, headers: res.headers };
   };
   const t = {
     env, rows, sent, asked, call, now: () => now,
-    later: (ms: number) => { now += ms; }, dns: (d: Dns) => { dns = d; }, breakMail: (on: boolean) => { broken = on; },
+    later: (ms: number) => { now += ms; }, dns: (d: Dns) => { dns = d; }, breakMail: (on: boolean) => { broken = on; }, from: (a: string) => { ip = a; },
+    /** Runs once, just before the next lookup: something happening part way through. */ during: (f: () => Promise<unknown>) => { before = f; },
     run: () => runAlerts(env, fetcher, () => now),
     signup: (email = "jo@trust.nz", address = "trust.nz", more = {}) => call("signup", { address, email, consent: true, version: CONSENT_VERSION, ...more }),
     link: (what: string, m = sent.at(-1)!) => new RegExp(`#${what}=([\\w.-]+)`).exec(m.text)?.[1] ?? "",
@@ -47,7 +48,7 @@ describe("alerts when switched off", () => {
   it.each(["ALERTS", "ALERTS_DB", "EMAIL", "ALERTS_SECRET", "ALERTS_FROM", "ALERTS_ORIGIN"] as const)("are off without %s", async (key) => {
     delete t.env[key];
     expect(alertsReady(t.env)).toBeNull();
-    for (const what of ["signup", "confirm", "manage", "verify", "renew", ...(key === "ALERTS" ? [] : ["stop", "block"])]) expect((await t.call(what, {})).status).toBe(404);
+    for (const what of ["signup", "confirm", "verify", ...(key === "ALERTS" ? [] : ["manage", "renew", "stop", "block"])]) expect((await t.call(what, {})).status).toBe(404);
     expect(await t.run()).toBeNull();
     expect(await (await handle(new Request("https://x.nz/api/config"), t.env)).json()).toMatchObject({ alerts: null });
     expect([t.sent, t.rows("SELECT * FROM alerts")]).toEqual([[], []]);
@@ -137,11 +138,15 @@ describe("signing up", () => {
     for (const e of ["jo@trust.nz", "JO@trust.nz", "jo+1@trust.nz", "jo+2@trust.nz", "jo+3@trust.nz"]) await t.signup(e);
     for (const a of ["a.nz", "b.nz", "c.nz"]) await t.signup("jo@trust.nz", a);
     expect(t.sent.length).toBe(ALERTS.perMailbox);
-    for (let i = 0; i < 40; i++) await t.signup(`p${i}@trust.nz`);
-    expect(t.sent.length).toBe(ALERTS.perMailDomain);
+    for (let i = 0; i < 20; i++) await t.signup(`p${i}@trust.nz`);
+    expect(t.sent.length).toBeLessThan(ALERTS.perCaller); // one computer
+    for (let i = 0; i < 40; i++) { t.from(`203.0.113.${i}`); await t.signup(`q${i}@trust.nz`); }
+    expect(t.sent.length).toBe(ALERTS.perMailDomain); // many computers, one organisation
+    for (let i = 0; i < 40; i++) { t.from(`203.0.113.${i + 50}`); await t.signup(`q${i}@gmail.com`); }
+    expect(t.sent.length).toBe(ALERTS.perMailDomain + 40); // strangers who share a mail company
     t.later(DAY);
     await t.signup();
-    expect(t.sent.length).toBe(ALERTS.perMailDomain + 1);
+    expect(t.sent.length).toBe(ALERTS.perMailDomain + 41);
   });
   it("lets someone block their address for good", async () => {
     await t.on();
@@ -254,22 +259,100 @@ describe("telling people", () => {
   });
   it("tries again when an email fails, then gives up on a dead address", async () => {
     t.dns(BAD); await week(); t.breakMail(true); t.later(6 * HOUR); await t.run();
-    t.breakMail(false); t.later(6 * HOUR); await t.run();
+    t.breakMail(false); t.later(DAY); await t.run();
     expect(t.sent.length).toBe(1);
     t.dns({ ...BAD, "trust.nz TXT": [] }); await week(); t.breakMail(true);
-    for (let i = 0; i < 12; i++) { t.later(6 * HOUR); await t.run(); }
+    for (let i = 0; i < 12; i++) { t.later(DAY); await t.run(); }
     expect(t.rows("SELECT * FROM alerts")).toEqual([]);
   });
   it("asks again after six months, and deletes when nobody answers", async () => {
     for (let i = 0; i < 26; i++) await week();
     expect(t.sent.map((m) => m.subject)).toEqual(["Still want your cyber check alerts?"]);
-    const { body } = await t.call("renew", { token: t.link("manage") });
+    const { body } = await t.call("renew", { token: t.link("renew") });
     expect(body.askRenew).toBe(false);
     for (let i = 0; i < 26; i++) await week();
     expect(t.sent.length).toBe(2);
     for (let i = 0; i < 6; i++) await week();
     expect(t.rows("SELECT * FROM alerts")).toEqual([]);
     expect(t.sent.at(-1)!.subject).toMatch(/stopped/);
+  });
+});
+
+describe("awkward moments", () => {
+  const week = async () => { t.later(7 * DAY); await t.run(); };
+  const sixMonths = async () => { for (let i = 0; i < 25; i++) await week(); t.sent.length = 0; };
+  it("deletes a sign-up whose mailbox has gone, even if we only ever ask about renewing", async () => {
+    await t.on(); await t.run(); await sixMonths();
+    t.breakMail(true); await week();
+    for (let i = 0; i < 9; i++) { t.later(DAY); await t.run(); }
+    expect(t.rows("SELECT * FROM alerts")).toEqual([]);
+  });
+  it("deletes a sign-up whose domain settings can't be read any more", async () => {
+    await t.signup("me@gmail.com");
+    const { body } = await t.call("confirm", { token: t.link("confirm") });
+    t.dns({ ...GOOD, "_colab-check.trust.nz TXT": [txt(body.record.value)] });
+    await t.call("verify", { token: body.token });
+    t.dns({ ...GOOD, "_colab-check.trust.nz TXT": "servfail" });
+    for (let i = 0; i < 32; i++) await week();
+    expect(t.rows("SELECT * FROM alerts")).toEqual([]);
+    expect(t.sent.at(-1)!.subject).toMatch(/stopped/);
+  });
+  it("keeps an answer given while a check is running", async () => {
+    await t.on(); await t.run(); await sixMonths(); await week();
+    const token = t.link("renew");
+    t.later(7 * DAY); t.asked.length = 0;
+    t.during(async () => expect((await t.call("renew", { token })).status).toBe(200));
+    await t.run();
+    expect(t.asked.length).toBeGreaterThan(0);
+    t.sent.length = 0;
+    for (let i = 0; i < 10; i++) await week();
+    expect(t.sent).toEqual([]);
+    expect(t.rows("SELECT * FROM alerts").length).toBe(1);
+  });
+  it("turns on once when two tabs find the record together", async () => {
+    await t.signup("me@gmail.com");
+    const { body } = await t.call("confirm", { token: t.link("confirm") });
+    t.dns({ ...GOOD, "_colab-check.trust.nz TXT": [txt(body.record.value)] });
+    t.sent.length = 0; t.later(2 * HOUR);
+    const both = await Promise.all([t.call("verify", { token: body.token }), t.call("verify", { token: body.token }), t.run()]);
+    expect(both.slice(0, 2).map((r: any) => r.body.state)).toEqual(["active", "active"]);
+    expect(t.sent.length).toBe(1);
+  });
+  it("renews only from the newest email, and only once", async () => {
+    await t.on(); await t.run();
+    const manage = t.link("manage");
+    await sixMonths(); await week();
+    const token = t.link("renew");
+    expect((await t.call("renew", { token: manage })).status).toBe(404);
+    expect((await t.call("renew", { token })).body).toMatchObject({ state: "active", askRenew: false });
+    expect((await t.call("renew", { token })).status).toBe(404);
+  });
+  it("keeps two sites at one domain apart, and links to the right one", async () => {
+    await t.on();
+    await t.signup("jo@trust.nz", "shop.trust.nz");
+    expect((await t.call("confirm", { token: t.link("confirm") })).body).toMatchObject({ host: "shop.trust.nz", domain: "trust.nz" });
+    expect(t.rows("SELECT * FROM alerts").length).toBe(2);
+    await t.run(); t.sent.length = 0; t.dns(BAD); await week(); t.later(6 * HOUR); await t.run();
+    expect(t.sent.map((m) => /#check=(\S+)/.exec(m.text)![1]).sort()).toEqual(["shop.trust.nz", "trust.nz"]);
+  });
+  it("speaks up later if something it told them about breaks again and stays broken", async () => {
+    await t.on(); await t.run(); t.sent.length = 0;
+    t.dns(BAD); await week(); t.later(6 * HOUR); await t.run();
+    expect(t.sent.length).toBe(1);
+    t.dns(GOOD); await week(); t.dns(BAD); await week();
+    expect(t.sent.length).toBe(1);
+    for (let i = 0; i < 4; i++) { await week(); t.later(6 * HOUR); await t.run(); }
+    expect(t.sent.length).toBe(2);
+  });
+  it("shows and stops alerts while they're switched off, then deletes the lot after two months", async () => {
+    await t.on(); await t.run();
+    const token = t.link("manage");
+    t.env.ALERTS = "off";
+    expect((await t.call("manage", { token })).body).toMatchObject({ paused: true, state: "active" });
+    t.later(50 * DAY); await t.run();
+    expect(t.rows("SELECT * FROM alerts").length).toBe(1);
+    t.later(20 * DAY); await t.run();
+    expect(t.rows("SELECT * FROM alerts")).toEqual([]);
   });
 });
 
@@ -330,18 +413,23 @@ describe("small parts", () => {
   it("tells about a new notice once, and never an old one", () => {
     const w = firstLook(report(news(note("https://a/1", "2026-12-01"))), "2026-12-23");
     const next = report(news(note("https://a/1", "2026-12-01"), note("https://a/0", "2026-11-01"), note("https://a/2", "2026-12-24")));
-    const one = lookAgain(w, next, 1e12), two = lookAgain(one.watch, next, 1e12), three = lookAgain(two.watch, next, 1e12);
+    const one = lookAgain(w, next, 1e12, "2026-12-23"), two = lookAgain(one.watch, next, 1e12, "2026-12-24"), three = lookAgain(two.watch, next, 1e12, "2026-12-24");
     expect([one.tell, two.tell.map((c) => c.key), three.tell]).toEqual([[], ["https://a/2"], []]);
   });
   it("skips notices for software that's current or looked after by the provider", () => {
     for (const state of ["current", "managed", "bundled"]) {
       const s = { software: { items: [{ id: "wordpress", state }] } } as unknown as Partial<Report>;
-      expect(lookAgain(firstLook(report(s), "2026-12-23"), report({ ...s, ...news(note("https://a/2", "2026-12-24")) }), 1e12).watch.pending).toEqual([]);
+      expect(lookAgain(firstLook(report(s), "2026-12-23"), report({ ...s, ...news(note("https://a/2", "2026-12-24")) }), 1e12, "2026-12-23").watch.pending).toEqual([]);
     }
   });
   it("doesn't blame the site when our rules change", () => {
     const r = (rulesVersion: string, status: string) => report({ rulesVersion, results: [{ id: "spf", area: "email", status, priority: "high" }] } as unknown as Partial<Report>);
-    expect(lookAgain(firstLook(r("1", "pass"), "2026-12-23"), r("2", "fix"), 1e12).watch.pending).toEqual([]);
-    expect(lookAgain(firstLook(r("1", "pass"), "2026-12-23"), r("1", "fix"), 1e12).watch.pending).toEqual(["spf"]);
+    expect(lookAgain(firstLook(r("1", "pass"), "2026-12-23"), r("2", "fix"), 1e12, "2026-12-23").watch.pending).toEqual([]);
+    expect(lookAgain(firstLook(r("1", "pass"), "2026-12-23"), r("1", "fix"), 1e12, "2026-12-23").watch.pending).toEqual(["spf"]);
+  });
+  it("doesn't treat old notices as news when our rules learn a new product", () => {
+    const old = firstLook(report({}), "2026-12-01"), r = report({ rulesVersion: "2", ...news(note("https://a/1", "2026-12-10"), note("https://a/2", "2026-12-30")) });
+    const one = lookAgain(old, r, 1e12, "2026-12-20"), two = lookAgain(one.watch, r, 1e12, "2026-12-30");
+    expect([one.watch.pending, two.tell.map((c) => c.key)]).toEqual([["https://a/2"], ["https://a/2"]]);
   });
 });

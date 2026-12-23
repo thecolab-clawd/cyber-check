@@ -43,6 +43,18 @@ export function layersFrom(s: SoftwareReport): Layer[] {
     .map((i) => ({ name: i.name, detail: i.version ?? (i.managed ? "provider updates it" : "version hidden"), tone: STATE[i.state].tone === "act" ? "act" : i.state === "current" ? "ok" : "plain", old: i.state === "unsupported" }));
 }
 
+/** Pictures that have arrived but aren't in the scene yet. */
+function waiting(feed: Feed) {
+  const { logo, icon, screen, cover } = feed.shots, sign = logo ?? icon, page = screen ?? cover;
+  return { sign: sign === feed.up.logo ? undefined : sign, page: page === feed.up.page ? undefined : page };
+}
+/** Puts up whatever is waiting without moving the camera. Also used on the results, for pictures that arrive late. */
+export function hang(feed: Feed, d: Diorama): void {
+  const { sign, page } = waiting(feed);
+  if (sign) { feed.up.logo = sign; void d.logo(sign.canvas, sign.back); }
+  if (page) { feed.up.page = page; void d.board(page.canvas); }
+}
+
 export interface Direct { feed: Feed; scene: () => Diorama | null; show: (s: Partial<Shown>) => void; skipped: () => boolean; reduced: boolean; signal: AbortSignal }
 
 /**
@@ -58,19 +70,23 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   const stop = () => { if (signal.aborted) throw new DOMException("Stopped", "AbortError"); };
   const act = async (run: (d: Diorama) => Promise<unknown>) => { const d = scene(); if (d) await run(d); };
 
-  /** Puts up the site's own logo and front page once they've arrived. Whatever hasn't is left for the next stop. */
-  let up = { logo: false, page: false };
+  /** Puts up the site's own front page and logo once they've arrived. Whatever hasn't is left for the next stop. */
   const dress = async (beat: boolean) => {
-    const { logo, icon, screen, cover } = feed.shots;
-    const sign = !up.logo && (logo ?? icon), page = !up.page && (screen ?? cover);
-    if (!sign && !page) return;
-    up = { logo: up.logo || !!sign, page: up.page || !!page };
-    const put = (d: Diorama) => Promise.all([sign && d.logo(sign.canvas, sign.pale), page && d.board(page.canvas)]);
-    if (!beat || !scene()) return void act(put);
-    show({ caption: page ? (page.kind === "screen" ? "Here's your front page, as a visitor sees it" : "Here's the picture your page asks others to share") : sign && sign.kind === "logo" ? (sign.sure ? "Your logo goes up over the door" : "This looks like your logo, so up it goes") : "Your site's icon goes up over the door", current: null });
-    await act((d) => d.front(!!page));
-    await act(put);
-    await pause(page ? 1500 : 800);
+    const d = scene(), { sign, page } = waiting(feed);
+    if (!d || (!sign && !page)) return;
+    if (!beat) return void hang(feed, d);
+    if (page) {
+      show({ caption: page.kind === "screen" ? "Here's the page our browser saw" : "Here's the picture this page asks others to share", current: null });
+      feed.up.page = page;
+      await Promise.all([d.front("page"), d.board(page.canvas)]);
+      await pause(1300);
+    }
+    if (sign) {
+      show({ caption: sign.kind === "icon" ? "The site's icon goes up over the door" : sign.sure ? "The site's logo goes up over the door" : "This looks like the site's logo, so up it goes", current: null });
+      feed.up.logo = sign;
+      await Promise.all([d.front("logo"), d.logo(sign.canvas, sign.back)]);
+      await pause(800);
+    }
     stop();
   };
 

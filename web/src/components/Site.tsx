@@ -9,7 +9,7 @@ export function SiteMark({ shots, host, small }: { shots: Shots; host: string; s
   const box = small ? "h-11 min-w-11" : "h-12 min-w-12 sm:h-16 sm:min-w-16";
   if (!pic) return <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-xl bg-white font-serif text-2xl uppercase text-blue shadow-card", box)}>{host.replace(/^www\./, "")[0]}</span>;
   return (
-    <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-xl p-1.5 shadow-card sm:p-2", box, pic.pale ? "bg-ink" : "bg-white")}>
+    <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-xl p-1.5 shadow-card sm:p-2", box, { white: "bg-white", ink: "bg-ink", mid: "bg-[#7F93A5]" }[pic.back])}>
       <img key={pic.url} src={pic.url} alt="" className={cn("rise h-auto w-auto object-contain", small ? "max-h-8 max-w-[6.5rem]" : "max-h-9 max-w-[5.75rem] sm:max-h-12 sm:max-w-[11rem]")} />
     </span>
   );

@@ -177,7 +177,7 @@ export function Results({ report, example, took, site, shots, reduced, scene, pr
     try { await navigator.clipboard.writeText(asText(report, example)); setCopied("yes"); } catch { setCopied("no"); }
     setTimeout(() => setCopied(""), 3000);
   };
-  const nav = [["fix-first", calm ? "If you have time" : "Fix first", top.length > 0], ["email", "Email", true], ["website", "Website", true], ["domain", "Domain", true], ["software", "Software", true], ["news", "Notices", true], ["alerts", "Email me", alerts !== null]] as const;
+  const nav = [["fix-first", calm ? "If you have time" : "Fix first", top.length > 0], ["email", "Email", true], ["website", "Website", true], ["domain", "Domain", true], ["software", "Software", true], ["news", "Notices", true], ["alerts", "Get alerts", alerts !== null]] as const;
 
   return (
     <div className="screen relative z-10">

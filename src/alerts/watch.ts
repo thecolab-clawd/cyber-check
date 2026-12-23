@@ -37,7 +37,8 @@ export function firstLook(r: Report, today: string): Watch {
   return { rules: r.rulesVersion, checks: ranks(r), notices: relevant(r).map((n) => n.url).slice(0, 100), since: today, pending: [], rounds: 0, told: {} };
 }
 
-export function lookAgain(old: Watch, r: Report, now: number): Outcome {
+/** `last` is the day we last looked. */
+export function lookAgain(old: Watch, r: Report, now: number, last: string): Outcome {
   const seen = ranks(r), changes: Change[] = [];
   // New rules can give a new answer to an unchanged site. That's our change, not theirs.
   const sameRules = old.rules === r.rulesVersion;
@@ -45,12 +46,14 @@ export function lookAgain(old: Watch, r: Report, now: number): Outcome {
   for (const x of r.results) {
     const is = seen[x.id], was = old.checks[x.id];
     if (is === undefined) continue; // no clear answer, so remember the last one
-    const quiet = now - (old.told[x.id] ?? 0) < ALERTS.quiet;
-    if (sameRules && was !== undefined && is > was && !quiet) changes.push({ key: x.id, area: x.id === "software" ? "software" : x.area });
-    else checks[x.id] = is;
+    if (!sameRules || was === undefined || is <= was) checks[x.id] = is;
+    // Something we told them about lately, broken again. The old answer stays, so if it's still broken after the quiet time we say so.
+    else if (now - (old.told[x.id] ?? 0) >= ALERTS.quiet) changes.push({ key: x.id, area: x.id === "software" ? "software" : x.area });
   }
   const fresh = relevant(r).filter((n) => n.published >= old.since && !old.notices.includes(n.url));
-  for (const n of fresh) changes.push({ key: n.url, area: "notice" });
+  // New rules can recognise more software, which brings its older notices with it. Those aren't news either.
+  const caughtUp = fresh.filter((n) => !sameRules && n.published < last && !old.pending.includes(n.url));
+  for (const n of fresh) if (!caughtUp.includes(n)) changes.push({ key: n.url, area: "notice" });
 
   const tell = changes.filter((c) => old.pending.includes(c.key)), waiting = changes.filter((c) => !old.pending.includes(c.key));
   const told = Object.fromEntries(Object.entries(old.told).filter(([, at]) => now - at! < ALERTS.quiet));
@@ -59,7 +62,7 @@ export function lookAgain(old: Watch, r: Report, now: number): Outcome {
     checks[c.key as CheckId] = seen[c.key as CheckId]!;
     told[c.key] = now;
   }
-  const notices = [...tell.filter((c) => c.area === "notice").map((c) => c.key), ...old.notices].slice(0, 100);
+  const notices = [...tell.filter((c) => c.area === "notice").map((c) => c.key), ...caughtUp.map((n) => n.url), ...old.notices].slice(0, 100);
   // Something that keeps coming and going shouldn't have us back every few hours.
   const rounds = waiting.length ? old.rounds + 1 : 0, soon = waiting.length > 0 && rounds <= 3;
   return {

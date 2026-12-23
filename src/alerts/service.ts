@@ -21,7 +21,7 @@ interface Record_ {
 }
 interface Row { id: string; mailbox: string; status: "email" | "dns" | "active"; sealed: string; expires_at: number | null; next_at: number | null }
 
-export interface Context { on: Ready; mode: Mode; fetcher: FetchLike; feeds: KVNamespace | undefined; now: () => number }
+export interface Context { on: Ready; mode: Mode; fetcher: FetchLike; feeds: KVNamespace | undefined; now: () => number; /** Set up, but switched off. */ paused?: boolean }
 export type Answer = { status: number; body: Record<string, unknown> };
 const ok = (body: Record<string, unknown> = {}): Answer => ({ status: 200, body: { ok: true, ...body } });
 const no = (status: number, error: string): Answer => ({ status, body: { error } });
@@ -46,7 +46,7 @@ export class Alerts {
   private page = (what: string, token: string) => `${this.c.on.origin}/alerts#${what}=${token}`;
   private async links(id: string): Promise<mail.Links> {
     const [manage, stop] = await Promise.all([this.v.link("manage", id), this.v.link("stop", id)]);
-    return { manage: this.page("manage", manage), stop: { page: this.page("stop", stop), oneClick: `${this.c.on.origin}/api/alerts/stop?t=${stop}` } };
+    return { manage: this.page("manage", manage), page: this.page("stop", stop), oneClick: `${this.c.on.origin}/api/alerts/stop?t=${stop}` };
   }
   private send = (to: string, words: mail.Words) => this.c.on.mailer.send({ to, from: { name: "The Colab cyber check", email: this.c.on.from }, ...words });
   private record = async (id: string, domain: string) => ({ name: `_colab-check.${domain}`, value: `colab-check=${(await this.v.fingerprint("dns", id)).slice(0, 32)}` });
@@ -59,16 +59,22 @@ export class Alerts {
   }
   private get = (id: string) => this.db.prepare("SELECT * FROM alerts WHERE id = ?1").bind(id).first<Row>();
   private remove = (id: string) => this.db.prepare("DELETE FROM alerts WHERE id = ?1").bind(id).run();
-  /** False when it was deleted while we were busy, so nothing more should be sent. */
-  private async save(id: string, r: Record_, set: { status: Row["status"]; expires: number | null; next: number | null }): Promise<boolean> {
-    const done = await this.db.prepare("UPDATE alerts SET sealed = ?2, status = ?3, expires_at = ?4, next_at = ?5 WHERE id = ?1 RETURNING id")
-      .bind(id, await this.v.seal(id, r), set.status, set.expires, set.next).first();
-    return done !== null;
+  /**
+   * Saves only if nobody else has changed or deleted it since we read it. Every sealed copy is different, so it
+   * works as its own version number. False means stop: what we know is out of date, so send nothing.
+   */
+  private async save(row: Row, r: Record_, set: { status: Row["status"]; expires: number | null; next: number | null }): Promise<boolean> {
+    const sealed = await this.v.seal(row.id, r);
+    const done = await this.db.prepare("UPDATE alerts SET sealed = ?2, status = ?3, expires_at = ?4, next_at = ?5 WHERE id = ?1 AND sealed = ?6 RETURNING id")
+      .bind(row.id, sealed, set.status, set.expires, set.next, row.sealed).first();
+    if (!done) return false;
+    Object.assign(row, { sealed, status: set.status, expires_at: set.expires, next_at: set.next });
+    return true;
   }
 
   // ---------- signing up ----------
   /** Checks what was typed. The work itself is separate, so the reply is the same, and as fast, whoever has signed up. */
-  signup(body: Record<string, unknown>): { answer: Answer; work: (() => Promise<void>) | null } {
+  signup(body: Record<string, unknown>, caller: string): { answer: Answer; work: (() => Promise<void>) | null } {
     const stop = (status: number, error: string) => ({ answer: no(status, error), work: null });
     const target = parseInput(body.address), who = parseEmail(body.email);
     if (!target.ok) return stop(400, target.reason);
@@ -77,20 +83,23 @@ export class Alerts {
     if (target.shared) return stop(400, "That address belongs to a shared service, so there's no way to show it's yours. Use your own domain.");
     if (optedOut(target.host)) return stop(403, "The owner of this address has asked us not to check it.");
     const dns = who.domain !== target.domain || sharedMail(who.domain);
-    return { answer: ok({ dns }), work: () => this.request(who, target) };
+    return { answer: ok({ dns }), work: () => this.request(who, target, caller) };
   }
 
-  private async request(who: { email: string; domain: string }, target: { host: string; domain: string }): Promise<void> {
+  private async request(who: { email: string; domain: string }, target: { host: string; domain: string }, caller: string): Promise<void> {
     const now = this.c.now(), box = await this.v.fingerprint("mailbox", mailboxOf(who.email));
     if (await this.db.prepare("SELECT 1 FROM stops WHERE mailbox = ?1").bind(box).first()) return;
-    if (!(await this.allow(`m:${box}`, ALERTS.perMailbox)) || !(await this.allow(`d:${await this.v.fingerprint("maildomain", who.domain)}`, ALERTS.perMailDomain)) || !(await this.allow("all", ALERTS.perDay))) return;
+    if (!(await this.allow(`c:${await this.v.fingerprint("caller", caller)}`, ALERTS.perCaller)) || !(await this.allow(`m:${box}`, ALERTS.perMailbox))) return;
+    // Strangers share Gmail, so they mustn't use up each other's allowance.
+    if (!sharedMail(who.domain) && !(await this.allow(`d:${await this.v.fingerprint("maildomain", who.domain)}`, ALERTS.perMailDomain))) return;
+    if (!(await this.allow("all", ALERTS.perDay))) return;
 
-    const key = await this.v.fingerprint("who", `${target.domain}|${who.email}`);
+    const key = await this.v.fingerprint("who", `${target.host}|${who.email}`);
     const old = await this.db.prepare("SELECT * FROM alerts WHERE who = ?1").bind(key).first<Row>();
     if (old && (old.status === "active" || (old.status === "dns" && old.expires_at! > now))) {
       const links = await this.links(old.id), r = await this.v.open<Record_>(old.id, old.sealed);
       const txt = await this.record(old.id, r.domain);
-      await this.send(r.email, old.status === "active" ? mail.alreadyMail(links) : mail.dnsMail(r.domain, txt.name, txt.value, links));
+      await this.send(r.email, old.status === "active" ? mail.alreadyMail(links) : mail.dnsMail(r.host, txt.name, txt.value, links));
       return;
     }
     const id = randomToken(), token = randomToken();
@@ -109,18 +118,18 @@ export class Alerts {
     const row = await this.db.prepare("UPDATE alerts SET confirm_hash = NULL WHERE confirm_hash = ?1 AND status = 'email' AND expires_at > ?2 RETURNING *").bind(await hashToken(token), this.c.now()).first<Row>();
     if (!row) return GONE;
     const r = await this.v.open<Record_>(row.id, row.sealed), at = r.email.split("@")[1]!;
-    if (at === r.domain && !sharedMail(at)) return this.activate(row.id, r, "mailbox");
+    if (at === r.domain && !sharedMail(at)) return this.activate(row, r, "mailbox");
     const now = this.c.now(), txt = await this.record(row.id, r.domain), links = await this.links(row.id);
-    if (!(await this.save(row.id, r, { status: "dns", expires: now + ALERTS.dnsMs, next: now + 3600_000 }))) return GONE;
-    await this.send(r.email, mail.dnsMail(r.domain, txt.name, txt.value, links)).catch(() => {}); // the page shows it as well
+    if (!(await this.save(row, r, { status: "dns", expires: now + ALERTS.dnsMs, next: now + 3600_000 }))) return GONE;
+    await this.send(r.email, mail.dnsMail(r.host, txt.name, txt.value, links)).catch(() => {}); // the page shows it as well
     return this.manage(await this.v.link("manage", row.id));
   }
 
-  private async activate(id: string, r: Record_, proof: "mailbox" | "dns"): Promise<Answer> {
-    const now = this.c.now();
+  private async activate(row: Row, r: Record_, proof: "mailbox" | "dns"): Promise<Answer> {
+    const now = this.c.now(), id = row.id;
     Object.assign(r, { proof, renewBy: now + ALERTS.renewAfter, missing: 0 });
-    if (!(await this.save(id, r, { status: "active", expires: null, next: now }))) return GONE;
-    await this.send(r.email, mail.onMail(r.domain, proof === "dns", await this.links(id))).catch(() => {});
+    // If another tab or the hourly run got there first, it has sent the email.
+    if (await this.save(row, r, { status: "active", expires: null, next: now })) await this.send(r.email, mail.onMail(r.host, proof === "dns", await this.links(id))).catch(() => {});
     return this.manage(await this.v.link("manage", id));
   }
 
@@ -135,7 +144,7 @@ export class Alerts {
     if (!o || o.row.status === "email") return GONE;
     const { row, r } = o;
     return ok({
-      token, state: row.status, domain: r.domain, proof: r.proof, lastLook: r.lastLook, renewBy: r.renewBy, askRenew: r.renewAsked,
+      token, state: row.status, host: r.host, domain: r.domain, proof: r.proof, lastLook: r.lastLook, renewBy: r.renewBy, askRenew: r.renewAsked, paused: this.c.paused === true,
       ...(row.status === "dns" ? { record: await this.record(row.id, r.domain), expires: row.expires_at } : {}),
     });
   }
@@ -150,16 +159,26 @@ export class Alerts {
     if (!o || o.row.status === "email") return GONE;
     if (o.row.status === "active") return this.manage(token);
     const found = await this.txt(o.row.id, o.r.domain);
-    if (found === "found") return this.activate(o.row.id, o.r, "dns");
+    if (found === "found") return this.activate(o.row, o.r, "dns");
     return no(409, found === "missing" ? "We can't see the record yet. New records can take an hour or more to show up. We'll keep looking." : "We couldn't look it up just now. Try again in a few minutes.");
   }
+  /**
+   * Only the link in the newest "Still want these?" email works, and only once. The page people keep open
+   * doesn't offer this, because an old link doesn't show that someone can still read the mailbox.
+   */
   async renew(token: unknown): Promise<Answer> {
-    const o = await this.owned(token);
-    if (!o || o.row.status !== "active") return GONE;
-    // A mailbox is proof again, because the link only went there. A TXT record is looked up afresh.
-    if (o.r.proof === "dns" && (await this.txt(o.row.id, o.r.domain)) !== "found") return no(409, "We can't see the TXT record for this domain any more. Put it back, then try again.");
-    Object.assign(o.r, { renewBy: this.c.now() + ALERTS.renewAfter, renewAsked: false, missing: 0 });
-    return (await this.save(o.row.id, o.r, { status: "active", expires: null, next: o.row.next_at })) ? this.manage(token) : GONE;
+    const both = await this.v.read("renew", token), id = both?.slice(0, 43) ?? "", asked = parseInt(both?.slice(44) ?? "", 36);
+    for (let i = 0; both && i < 3; i++) {
+      const row = await this.get(id);
+      if (!row || row.status !== "active") return GONE;
+      const r = await this.v.open<Record_>(id, row.sealed);
+      if (r.renewBy !== asked) return GONE;
+      if (r.proof === "dns" && (await this.txt(id, r.domain)) !== "found") return no(409, "We can't see the TXT record for this domain any more. Put it back, then try again.");
+      Object.assign(r, { renewBy: this.c.now() + ALERTS.renewAfter, renewAsked: false, missing: 0 });
+      if (await this.save(row, r, { status: "active", expires: null, next: row.next_at })) return this.manage(await this.v.link("manage", id));
+      // The hourly run changed it while we looked. Start again from what it saved.
+    }
+    return both ? no(409, "That didn't save. Try again.") : GONE;
   }
   /** Says the same thing if it's already gone, so an old link never looks broken. */
   async stop(token: unknown): Promise<Answer> {
@@ -186,6 +205,8 @@ export class Alerts {
     await this.db.batch([
       this.db.prepare("DELETE FROM alerts WHERE expires_at <= ?1").bind(now),
       this.db.prepare("DELETE FROM sends WHERE day < ?1").bind(yesterday),
+      // Nobody has looked at these for two months, so alerts have been off all that time.
+      this.db.prepare("DELETE FROM alerts WHERE status = 'active' AND next_at <= ?1").bind(now - ALERTS.paused),
     ]);
   }
 
@@ -209,21 +230,43 @@ export class Alerts {
 
   private async end(id: string, r: Record_, reason: "renew" | "dns" | "optout"): Promise<false> {
     await this.remove(id);
-    await this.send(r.email, mail.endMail(r.domain, reason, this.c.on.origin)).catch(() => {});
+    await this.send(r.email, mail.endMail(r.host, reason, this.c.on.origin)).catch(() => {});
+    return false;
+  }
+
+  /** An email that didn't go. Tries again tomorrow, then gives up on an address that no longer works. */
+  private async unsent(row: Row, r: Record_): Promise<false> {
+    if (r.unsent >= ALERTS.unsent) await this.remove(row.id);
+    else await this.save(row, r, { status: "active", expires: null, next: this.c.now() + ALERTS.retry });
     return false;
   }
 
   /** True when an alert was sent. */
   private async look(row: Row): Promise<boolean> {
     const now = this.c.now(), { id } = row, r = await this.v.open<Record_>(id, row.sealed);
-    const later = (ms: number) => this.save(id, r, { status: "active", expires: null, next: now + ms });
+    const later = (ms: number) => this.save(row, r, { status: "active", expires: null, next: now + ms });
     if (optedOut(r.host)) return this.end(id, r, "optout");
     if (row.status === "dns") {
-      if ((await this.txt(id, r.domain)) === "found") await this.activate(id, r, "dns");
+      if ((await this.txt(id, r.domain)) === "found") await this.activate(row, r, "dns");
       else await this.db.prepare("UPDATE alerts SET next_at = ?2 WHERE id = ?1").bind(id, now + 3600_000).run();
       return false;
     }
-    if (r.renewBy !== null && now > r.renewBy + ALERTS.renewGrace && r.renewAsked) return this.end(id, r, "renew");
+
+    // First, so that a domain or mailbox that has stopped working can't keep a sign-up alive.
+    if (r.renewBy !== null && r.renewAsked && now > r.renewBy + ALERTS.renewGrace) return this.end(id, r, "renew");
+    if (r.renewBy !== null && !r.renewAsked && now > r.renewBy) {
+      // Counted before it's sent, so a crash can't have us asking for ever. The 30 days start when we ask.
+      Object.assign(r, { renewBy: now, unsent: r.unsent + 1 });
+      if (!(await later(ALERTS.again))) return false;
+      const renew = this.page("renew", await this.v.link("renew", `${id}-${now.toString(36)}`));
+      try {
+        await this.send(r.email, mail.renewMail(r.host, ALERTS.renewGrace / 86400_000, renew, await this.links(id)));
+      } catch {
+        return this.unsent(row, r);
+      }
+      Object.assign(r, { renewAsked: true, unsent: 0 });
+      if (!(await later(ALERTS.again))) return false;
+    }
     if (r.proof === "dns") {
       const found = await this.txt(id, r.domain);
       if (found === "unsure") { await later(ALERTS.again); return false; }
@@ -231,35 +274,29 @@ export class Alerts {
       if (r.missing >= 3) return this.end(id, r, "dns");
       if (r.missing) { await later(ALERTS.retry); return false; } // no proof, so no check
     }
-    if (r.renewBy !== null && now > r.renewBy && !r.renewAsked) {
-      await this.send(r.email, mail.renewMail(r.domain, ALERTS.renewGrace / 86400_000, await this.links(id)));
-      // The time to answer starts when we asked.
-      Object.assign(r, { renewAsked: true, renewBy: now });
-    }
 
     const feeds = await loadFeeds(this.c.feeds).catch(() => null);
     const report = await runChecks(new Client(this.c.mode, this.c.fetcher), r.host, r.domain, { mode: this.c.mode, feeds, now: new Date(now) }).catch(() => null);
     // Domains can vanish for a moment. We say nothing and look again tomorrow.
     if (!report || report.rulesVersion !== RULES_VERSION) { await later(ALERTS.retry); return false; }
+    const day = (t: number) => new Date(t).toISOString().slice(0, 10), last = day(r.lastLook ?? now);
     r.lastLook = now;
     if (!r.watch) {
-      r.watch = firstLook(report, new Date(now).toISOString().slice(0, 10));
+      r.watch = firstLook(report, day(now));
       await later(ALERTS.every);
       return false;
     }
-    const before = r.watch, { watch, tell, nextIn } = lookAgain(before, report, now);
+    const before = r.watch, { watch, tell, nextIn } = lookAgain(before, report, now, last);
     r.watch = watch;
     // Saved before sending, so a crash can never send the same alert twice. Also stops here if it was just deleted.
     if (!(await later(nextIn)) || !tell.length) return false;
     try {
-      await this.send(r.email, mail.alertMail(r.domain, tell, `${this.c.on.origin}/#check=${r.domain}`, await this.links(id)));
-      if (r.unsent) { r.unsent = 0; await later(nextIn); }
-      return true;
+      await this.send(r.email, mail.alertMail(r.host, tell, `${this.c.on.origin}/#check=${r.host}`, await this.links(id)));
     } catch {
-      r.watch = before; // it still needs telling
-      if (++r.unsent >= 8) await this.remove(id); // the address doesn't work any more
-      else await later(ALERTS.again);
-      return false;
+      Object.assign(r, { watch: before, unsent: r.unsent + 1 }); // it still needs telling
+      return this.unsent(row, r);
     }
+    if (r.unsent) { r.unsent = 0; await later(nextIn); }
+    return true;
   }
 }

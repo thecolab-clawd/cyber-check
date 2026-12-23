@@ -6,10 +6,10 @@ export const randomToken = (): string => b64u(crypto.getRandomValues(new Uint8Ar
 /** For long random tokens only, which can't be guessed from their hash. */
 export const hashToken = async (t: string): Promise<string> => b64u(await crypto.subtle.digest("SHA-256", enc.encode(t)));
 
-export type LinkKind = "manage" | "stop" | "block";
+export type LinkKind = "manage" | "renew" | "stop" | "block";
 /** Everything made from the one secret. Each use has its own key, so one can't stand in for another. */
 export interface Vault {
-  fingerprint(kind: "who" | "mailbox" | "maildomain" | "dns", text: string): Promise<string>;
+  fingerprint(kind: "who" | "mailbox" | "maildomain" | "caller" | "dns", text: string): Promise<string>;
   seal(id: string, data: unknown): Promise<string>;
   open<T>(id: string, sealed: string): Promise<T>;
   /** A link that proves itself, so nothing about it needs saving. */

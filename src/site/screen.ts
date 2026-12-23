@@ -29,9 +29,9 @@ export async function allowedHosts(c: Client, pageHost: string, named: string[],
   if (preview) return [pageHost]; // the browser is on the developer's own machine
   const wanted = named.filter((h) => !TRACKERS.test(h) && !KNOWN.has(h));
   const known = named.some((h) => KNOWN.has(h)) || wanted.length ? [...KNOWN] : [];
-  // Each lookup is two requests. The site's own other names come first.
+  // Each lookup is two requests, and a few are kept back in case we need the sharing picture instead. The site's own other names come first.
   const root = pageHost.replace(/^www\./, "");
-  const checked = wanted.sort((a, b) => Number(b.endsWith(root)) - Number(a.endsWith(root))).slice(0, Math.max(0, Math.floor(c.left / 2)));
+  const checked = wanted.sort((a, b) => Number(b.endsWith(root)) - Number(a.endsWith(root))).slice(0, Math.max(0, Math.floor((c.left - 5) / 2)));
   const ok = await Promise.all(checked.map((h) => c.mayOpen(h)));
   return [pageHost, ...known, ...checked.filter((_, i) => ok[i])];
 }

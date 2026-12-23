@@ -44,7 +44,7 @@
       ]
     },
     // Everything on, for trying it on your own machine: npm run dev:all. Never deploy this one.
-    // Emails are written to the terminal, not sent. Only thecolab.ai is ever opened.
+    // Emails are saved to a file, not sent. Only thecolab.ai is ever opened.
     "local": {
       "vars": { "MODE": "preview", "SCREENSHOTS": "on", "ALERTS": "on", "ALERTS_ORIGIN": "http://127.0.0.1:8787", "ALERTS_FROM": "alerts@check.example", "ALERTS_SECRET": "only-for-this-machine-not-a-real-secret" },
       "kv_namespaces": [{ "binding": "FEEDS" }],

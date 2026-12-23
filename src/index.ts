@@ -71,12 +71,15 @@ async function readJson(request: Request): Promise<Record<string, unknown> | Res
 
 const ACTIONS = ["confirm", "manage", "verify", "renew", "stop", "block"] as const;
 
-/** Everything under /api/alerts/. When alerts are off only stopping still works, for people who signed up before. */
+/** What people who signed up can still do if alerts are switched off later. */
+const ALWAYS = ["manage", "renew", "stop", "block"];
+
+/** Everything under /api/alerts/. */
 async function alerts(request: Request, env: Env, fetcher: FetchLike, later: Later, now: () => number): Promise<Response> {
   const url = new URL(request.url), what = url.pathname.slice("/api/alerts/".length);
-  const on = what === "stop" || what === "block" ? alertsSetUp(env) : alertsReady(env);
+  const on = ALWAYS.includes(what) ? alertsSetUp(env) : alertsReady(env);
   if (!on || !env.LIMIT_CLIENT) return json({ error: "Not found." }, 404);
-  const service = await Alerts.open({ on, mode: modeFrom(env.MODE), fetcher, feeds: env.FEEDS, now });
+  const service = await Alerts.open({ on, mode: modeFrom(env.MODE), fetcher, feeds: env.FEEDS, now, paused: !alertsReady(env) });
   const reply = (a: Answer) => json(a.body, a.status);
   try {
     // The unsubscribe button built into email apps. It posts a form, and some open the link instead.
@@ -86,11 +89,12 @@ async function alerts(request: Request, env: Env, fetcher: FetchLike, later: Lat
       if (request.method === "POST") return reply(await service.stop(t));
     }
     if (request.method !== "POST") return json({ error: "Use POST." }, 405, { allow: "POST" });
-    if (!(await env.LIMIT_CLIENT.limit({ key: `alerts:${callerKey(request.headers.get("cf-connecting-ip"))}` })).success) return busy();
+    const caller = callerKey(request.headers.get("cf-connecting-ip"));
+    if (!(await env.LIMIT_CLIENT.limit({ key: `alerts:${caller}` })).success) return busy();
     const body = await readJson(request);
     if (body instanceof Response) return body;
     if (what === "signup") {
-      const { answer, work } = service.signup(body);
+      const { answer, work } = service.signup(body, caller);
       if (work) later(work().catch(() => {}));
       return reply(answer);
     }
@@ -103,6 +107,9 @@ async function alerts(request: Request, env: Env, fetcher: FetchLike, later: Lat
 
 /** Checks in progress on this machine. A backstop for when many callers arrive at once. */
 let running: number[] = [];
+/** The same for homepage pictures, so a slow one never takes a place from somebody's check. */
+let taking: number[] = [];
+const without = (list: number[], one: number) => { const i = list.indexOf(one); if (i >= 0) list.splice(i, 1); };
 
 const busy = () => json({ error: "That's a lot of checks in a short time. Wait a minute, then try again." }, 429, { "retry-after": "60" });
 
@@ -140,7 +147,7 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
 
   // Kept as start times, because a check may never finish if the visitor leaves.
   const started = Date.now();
-  running = running.filter((t) => started - t < LIMITS.totalMs + LIMITS.screenMs + 5000);
+  running = running.filter((t) => started - t < LIMITS.totalMs + 5000);
   if (running.length >= LIMITS.checksAtOnce) return busy();
   running.push(started);
 
@@ -151,7 +158,7 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
   const gone = new AbortController();
   writer.closed.catch(() => gone.abort());
   const send = (e: ScanEvent) => void writer.write(encoder.encode(`${JSON.stringify(e)}\n`)).catch(() => {});
-  let finished = false;
+  let finished = false, taken = 0;
   const work = (async () => {
     try {
       const feeds = await loadFeeds(env.FEEDS).catch(() => null);
@@ -162,13 +169,18 @@ export async function handle(request: Request, env: Env, fetcher: FetchLike = pl
       if (!report) send({ t: "error", error: "We couldn't find that domain. Check the spelling." });
       else if (job) {
         finished = true;
-        await sendPictures(client, job, { ...(env.SCREENSHOTS === "on" && env.BROWSER ? { browser: env.BROWSER } : {}), preview: mode === "preview", emit: send, since: t0, gone: gone.signal });
+        without(running, started); // the check is done, so the next person can start
+        const at = Date.now();
+        taking = taking.filter((t) => at - t < LIMITS.totalMs + LIMITS.screenMs);
+        const browser = env.SCREENSHOTS === "on" && taking.length < LIMITS.screensAtOnce ? env.BROWSER : undefined;
+        if (browser) { taking.push(at); taken = at; }
+        await sendPictures(client, job, { ...(browser ? { browser } : {}), preview: mode === "preview", emit: send, since: t0, gone: gone.signal });
       }
     } catch {
       if (!finished) send({ t: "error", error: "Something went wrong at our end. Try again in a few minutes." });
     } finally {
-      const i = running.indexOf(started);
-      if (i >= 0) running.splice(i, 1);
+      if (!finished) without(running, started);
+      without(taking, taken);
       await writer.close().catch(() => {});
     }
   })();

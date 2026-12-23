@@ -60,7 +60,7 @@ describe("pictures from strangers", () => {
     ["an event", '<path onload="alert(1)" d="M0"/>'], ["an event without quotes", "<path onload=alert(1) />"], ["HTML inside", "<foreignObject><p>x</p></foreignObject>"],
     ["another file", '<image href="https://evil.nz/x.png"/>'], ["a far use", '<use href="https://evil.nz/x.svg#a"/>'], ["any use, which can multiply", '<g id="a"/><use href="#a"/>'],
     ["a far fill", '<path fill="url(https://evil.nz/#a)"/>'], ["a far style", '<path style="fill:url(//evil.nz/a)"/>'], ["a style import", "<style>@import 'https://evil.nz/x.css';</style>"],
-    ["an escaped style", "<style>.a{fill:\\75rl(https://evil.nz)}</style>"], ["a hidden comment", "<!-- --!> <style> --> <script>alert(1)</script>"], ["CDATA", "<style><![CDATA[.a{}]]></style>"],
+    ["a coded style", "<style>.a{fill:&#117;rl(https://evil.nz/a)}</style>"], ["an escaped style", "<style>.a{fill:\\75rl(https://evil.nz)}</style>"], ["a hidden comment", "<!-- --!> <style> --> <script>alert(1)</script>"], ["CDATA", "<style><![CDATA[.a{}]]></style>"],
     ["animation", '<animate attributeName="d"/>'], ["a link", '<a href="javascript:alert(1)"><path/></a>'], ["entities", '<path d="&#x6a;"/>'], ["a filter", '<g filter="url(#f)"/>'],
     ["nested clips", '<clipPath id="a" clip-path="url(#b)"><rect/></clipPath>'], ["an unclosed tag", "<g>"], ["a data link", '<linearGradient href="data:image/svg+xml,x"/>'],
   ])("refuses an SVG with %s", (_, inner) => expect(plainSvg(svg(inner))).toBe(false));
@@ -198,5 +198,14 @@ describe("pictures in a check", () => {
   it("stays inside the request limit", async () => {
     const { w } = await run(env);
     expect(w.visited.length + w.looked.length).toBeLessThanOrEqual(LIMITS.requests);
+  });
+});
+
+describe("GIF frames", () => {
+  const gif = (w: number, h: number, frame: number[]) => { const u = (n: number) => [n & 255, n >> 8]; return new Uint8Array([...bytes("GIF89a"), ...u(w), ...u(h), 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x21, 0xf9, 4, 0, 0, 0, 0, 0, 0x2c, ...frame.flatMap(u), 0, 2, 2, 0x44, 1, 0, 0x3b]); };
+  it("must fit inside the picture", () => {
+    expect(readPicture(gif(20, 20, [0, 0, 20, 20]))?.type).toBe("image/gif");
+    expect(readPicture(gif(20, 20, [0, 0, 60000, 60000]))).toBeNull();
+    expect(readPicture(gif(20, 20, [10, 0, 20, 20]))).toBeNull();
   });
 });

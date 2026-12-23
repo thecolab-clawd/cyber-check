@@ -32,6 +32,8 @@ export const LIMITS = {
   pictureBytes: 600 * 1024,
   pictureTimeoutMs: 5000,
   pictureRedirects: 2,
+  /** Homepage pictures being taken at one time on one machine. Any more go without. */
+  screensAtOnce: 6,
   /** The picture of the homepage. Starts after the page has been read. */
   screenMs: 14000,
   screenBytes: 700 * 1024,

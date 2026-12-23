@@ -40,7 +40,7 @@ Needs Node 22.18 or later.
 npm install
 npm test
 npm run dev     # builds the site, then http://127.0.0.1:8787 in preview mode
-npm run dev:all # the same with screenshots and alerts on. Emails are saved to a file, not sent.
+npm run dev:all # the same with screenshots and alerts on. Emails are saved to a file, and the terminal says where.
 npm run dev:web # quicker reloads while working on the site. Needs npm run dev as well.
 ```
 

@@ -1,5 +1,5 @@
 import { Check, Mail } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, cn } from "./ui.tsx";
 
 export async function post(what: string, body: unknown): Promise<{ ok: boolean; body: any }> {
@@ -21,6 +21,8 @@ export function SignUp({ host, domain, version }: { host: string; domain: string
   const [problem, setProblem] = useState<{ field: "email" | "yes" | null; text: string } | null>(null);
   const [sent, setSent] = useState<{ dns: boolean } | null>(null);
   const input = useRef<HTMLInputElement>(null), tick = useRef<HTMLInputElement>(null);
+  const next = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (sent) next.current?.focus(); }, [sent]);
   const at = email.trim().toLowerCase().split("@")[1] ?? "";
   const elsewhere = /\.[a-z]{2,}$/.test(at) && at !== domain;
 
@@ -35,9 +37,9 @@ export function SignUp({ host, domain, version }: { host: string; domain: string
   };
 
   if (sent) return (
-    <div role="status" className="max-w-2xl rounded-card bg-white p-6 shadow-card sm:p-9">
+    <div className="max-w-2xl rounded-card bg-white p-6 shadow-card sm:p-9">
       <Mail aria-hidden className="size-8 text-blue" />
-      <h3 className="mt-4 text-3xl">Check your inbox.</h3>
+      <h3 ref={next} tabIndex={-1} className="mt-4 text-3xl outline-none">Check your inbox.</h3>
       <p className="mt-3 text-lg">If <b className="font-semibold text-ink [overflow-wrap:anywhere]">{email.trim()}</b> can get alerts, a link is on its way. Open it within 24 hours to turn them on.</p>
       {sent.dns && <p className="mt-3">That email doesn't show you look after {domain}, so the next step will ask you to add a DNS record as well.</p>}
       <p className="mt-3 text-[.95rem] text-muted">Nothing there after 10 minutes? Look in junk. We send at most two of these a day to one address.</p>
@@ -49,7 +51,7 @@ export function SignUp({ host, domain, version }: { host: string; domain: string
         <label htmlFor="alert-email" className="block font-semibold text-ink">Your email</label>
         <input ref={input} id="alert-email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={email} placeholder={`you@${domain}`}
           onChange={(e) => { setEmail(e.target.value); setProblem(null); }} aria-describedby="alert-hint alert-error" aria-invalid={problem?.field === "email" || undefined}
-          className={cn("mt-2 min-h-14 w-full rounded-2xl bg-paper px-4 text-lg text-ink ring-1 placeholder:text-[#6B7683]", problem?.field === "email" ? "ring-2 ring-[#8C2F1B]" : "ring-[#7D8996]")} />
+          className={cn("mt-2 min-h-14 w-full rounded-2xl bg-paper px-4 text-lg text-ink ring-1 placeholder:text-muted", problem?.field === "email" ? "ring-2 ring-[#8C2F1B]" : "ring-[#7D8996]")} />
         <p id="alert-hint" className="mt-2 text-[.95rem] text-muted">{elsewhere ? `That's not an address at ${domain}, so we'll also ask you to add a DNS record. It shows the domain is yours.` : `Use one that ends in @${domain} if you can. It's the quickest way to show the domain is yours.`}</p>
         <label className="mt-5 flex min-h-11 items-start gap-3 text-ink">
           <span className="relative mt-0.5 grid size-6 shrink-0 place-items-center">
@@ -63,7 +65,7 @@ export function SignUp({ host, domain, version }: { host: string; domain: string
         <Button type="submit" disabled={busy} className="mt-5 min-h-14 w-full text-lg sm:w-auto">{busy ? "Sending" : "Email me the link"}</Button>
       </form>
       <ul className="space-y-4 self-center text-[1.02rem] [&>li]:flex [&>li]:gap-3">
-        {["Only emails when something changes, plus a few about running your alerts. No newsletters and no selling.", "We check twice before we email, to avoid false alarms.", "Every email has a link that stops them and deletes your details.", "We ask every six months if you still want them."].map((x) => <li key={x}><Check aria-hidden className="mt-1 size-5 shrink-0 text-blue" strokeWidth={2.4} /><span>{x}</span></li>)}
+        {["Only emails when there's something new to look at, plus a few about running your alerts. No newsletters and no selling.", "We check twice before we email, to avoid false alarms.", "Every alert email has a link that stops them and deletes your details.", "We ask every six months if you still want them."].map((x) => <li key={x}><Check aria-hidden className="mt-1 size-5 shrink-0 text-blue" strokeWidth={2.4} /><span>{x}</span></li>)}
         <li className="!block text-[.95rem] text-muted">What we keep, and for how long, is on the <a className="link" href="/privacy#alerts">privacy page</a>. A quiet inbox doesn't prove you're secure.</li>
       </ul>
     </div>

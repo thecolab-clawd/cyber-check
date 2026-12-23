@@ -5,12 +5,12 @@ import { Button, cn } from "./components/ui.tsx";
 import { nzDate } from "./lib/copy.ts";
 import "./styles.css";
 
-interface State { token: string; state: "dns" | "active"; domain: string; proof: "mailbox" | "dns" | null; lastLook: number | null; renewBy: number | null; askRenew: boolean; record?: { name: string; value: string }; expires?: number }
-type Kind = "confirm" | "manage" | "stop" | "block";
+interface State { token: string; state: "dns" | "active"; paused: boolean; host: string; domain: string; proof: "mailbox" | "dns" | null; lastLook: number | null; renewBy: number | null; askRenew: boolean; record?: { name: string; value: string }; expires?: number }
+type Kind = "confirm" | "manage" | "renew" | "stop" | "block";
 
 /** Links carry their secret after the #, which browsers never send to a server. */
 function fromAddress(): { kind: Kind; token: string } | null {
-  const m = /^#(confirm|manage|stop|block)=([\w.%-]+)$/.exec(location.hash);
+  const m = /^#(confirm|manage|renew|stop|block)=([\w.%-]+)$/.exec(location.hash);
   return m ? { kind: m[1] as Kind, token: m[2]! } : null;
 }
 const date = (n: number) => nzDate(new Date(n).toISOString());
@@ -18,6 +18,7 @@ const date = (n: number) => nzDate(new Date(n).toISOString());
 /** Nothing happens just because a link was opened. Email scanners open links too, so each one needs a press. */
 const ASK: Record<Exclude<Kind, "manage">, { title: string; text: string; button: string; done: string; after: string }> = {
   confirm: { title: "Turn on your alerts?", text: "Press the button to confirm this is your email address.", button: "Yes, it was me", done: "", after: "" },
+  renew: { title: "Do you still want these alerts?", text: "Keep them on for another six months if you still look after the domain. If you do nothing, we'll delete your details 30 days after we emailed you.", button: "Yes, keep them on", done: "", after: "" },
   stop: { title: "Stop your alerts?", text: "We'll stop checking and delete your email address and domain. Copies in our database backups go within 30 days.", button: "Stop and delete", done: "Done. Your details are deleted.", after: "You won't get any more alerts. Email that's already on its way could still arrive." },
   block: { title: "Block this email address?", text: "Nobody will be able to sign it up for cyber check alerts again. Any alerts it has now will stop.", button: "Block it", done: "Done. That address is blocked.", after: "We keep a scrambled fingerprint of it, so we can tell if someone tries again. We don't keep the address." },
 };
@@ -49,7 +50,7 @@ function Page() {
     }
     return true;
   };
-  const act = async (what: string, token: string) => { setBusy(true); setNote(""); return took(await post(what, { token })); };
+  const act = async (what: string, token: string) => { setBusy(true); setError(""); setNote(""); return took(await post(what, { token })); };
   useEffect(() => { if (link?.kind === "manage") void act("manage", link.token); }, [link]);
   useEffect(() => { title.current?.focus({ preventScroll: true }); }, [data?.state, done]);
 
@@ -68,17 +69,16 @@ function Page() {
       </>
     );
   } else if (data) {
-    heading = `Alerts are on for ${data.domain}.`;
+    heading = `Alerts are ${data.paused ? "paused" : "on"} for ${data.host}.`;
     body = (
       <>
-        <p>We look about once a week, and email you only if something new needs a look.</p>
+        <p>{data.paused ? "We've switched alerts off for everyone for now, so we aren't checking. If they're off for 60 days, we delete your details." : "We look about once a week, and email you only if something new needs a look."}</p>
         <dl className="mt-6 divide-y divide-line border-y border-line [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-x-6 [&>div]:py-3 [&_dd]:font-semibold [&_dd]:text-ink">
           <div><dt>Last looked</dt><dd>{data.lastLook ? date(data.lastLook) : "Not yet. The first look is within a few hours"}</dd></div>
           <div><dt>How you showed it's yours</dt><dd>{data.proof === "dns" ? "A TXT record. Leave it in place" : "An email address at the domain"}</dd></div>
-          {data.renewBy && <div><dt>{data.askRenew ? "Asked if you still want these" : "We'll ask if you still want these"}</dt><dd>{date(data.renewBy)}</dd></div>}
+          {data.renewBy && <div><dt>{data.askRenew ? "Keep them on by" : "We'll ask if you still want these"}</dt><dd>{data.askRenew ? `${date(data.renewBy + 30 * 86400_000)}, using the link we emailed` : date(data.renewBy)}</dd></div>}
         </dl>
         <div className="mt-7 flex flex-wrap gap-3">
-          <Button disabled={busy} kind={data.askRenew ? "primary" : "quiet"} onClick={async () => { if (await act("renew", data.token)) setNote("Kept on for another six months."); }}>{data.askRenew ? "Yes, keep them on" : "Keep on for six more months"}</Button>
           <StopButton />
         </div>
         <p role="status" className={cn("font-semibold text-verified", note && "mt-4")}>{note}</p>
@@ -88,7 +88,7 @@ function Page() {
   } else if (link && link.kind !== "manage") {
     const a = ASK[link.kind], kind = link.kind;
     heading = a.title;
-    body = <><p>{a.text}</p><Button className="mt-7" disabled={busy} onClick={async () => { if (await act(kind, link.token) && kind !== "confirm") setDone(kind); }}>{busy ? "One moment" : a.button}</Button></>;
+    body = <><p>{a.text}</p><Button className="mt-7" disabled={busy} onClick={async () => { if (await act(kind, link.token) && (kind === "stop" || kind === "block")) setDone(kind); else if (kind === "renew") setNote("Kept on for another six months."); }}>{busy ? "One moment" : a.button}</Button></>;
   } else if (link) {
     heading = error ? "We couldn't open this." : "Opening your alerts.";
     body = null;

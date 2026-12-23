@@ -17,6 +17,8 @@ export class Feed {
   /** What the site calls itself and looks like. Extras: nothing ever waits for these. */
   site: { name: string | null; title: string | null } | null = null;
   shots: Shots = {};
+  /** What the 3D scene is already showing. */
+  up: { logo?: Shot; page?: Shot } = {};
   private closed = false;
   private checked = false;
   /** Real time taken, in milliseconds. */

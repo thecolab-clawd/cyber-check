@@ -1,5 +1,6 @@
 // The miniature: a small building with a letterbox (email), a front door (website), a signpost
 // (domain), foundations (software) and a noticeboard (news). It only acts out what it is told.
+import type { Back } from "./lib/pictures.ts";
 import {
   AmbientLight,   CanvasTexture, CircleGeometry, Color, ConeGeometry,
   CylinderGeometry, DirectionalLight, DoubleSide, ExtrudeGeometry, Group, HemisphereLight, Mesh, MeshBasicMaterial,
@@ -573,7 +574,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     camera.setViewOffset(view.w, view.h, dx, dy, view.w, view.h);
   }
   /** Close enough to read the logo and see the page. */
-  const FRONT: Record<"page" | "logo", Cam> = { page: { x: -1.75, y: 2.2, z: 0.2, yaw: 0.26, pitch: 0.14, span: 8.2 }, logo: { x: 0, y: 2.35, z: 0.8, yaw: 0.2, pitch: 0.14, span: 5.4 } };
+  const FRONT: Record<"page" | "logo", Cam> = { page: { x: -3.35, y: 2.3, z: -1.7, yaw: 0.06, pitch: 0.2, span: 4.9 }, logo: { x: 0, y: 2.35, z: 0.8, yaw: 0.2, pitch: 0.14, span: 5.4 } };
   const shoot = (s: Station | Cam, dur = 1.25) => {
     const a = { ...cam }, b = typeof s === "string" ? SHOTS[s] : s;
     return tween(dur, (v) => { for (const k of Object.keys(b) as (keyof Cam)[]) cam[k] = lerp(a[k], b[k], v); });
@@ -670,19 +671,19 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
       await Promise.all([shoot(s, s === "home" ? 1.4 : 1.1), hop(s)]);
     },
     sweep,
-    async front(page: boolean) {
+    async front(what: "page" | "logo") {
       for (const list of Object.values(placed)) for (const g of list) g.visible = false;
-      await Promise.all([shoot(FRONT[page ? "page" : "logo"], 1.0), hop("website")]);
+      await Promise.all([shoot(FRONT[what], 1.0), hop("website")]);
     },
-    /** Pixels we drew ourselves. A pale logo gets a dark plaque so it still shows. */
-    async logo(art: HTMLCanvasElement, pale: boolean) {
+    /** Pixels we drew ourselves. A pale logo gets a darker plaque so it still shows. */
+    async logo(art: HTMLCanvasElement, wall: Back) {
       const shape = art.width / art.height, h = Math.min(0.5, 1.26 / shape), w = h * shape;
       plaque.traverse((o) => { if (o instanceof Mesh) { o.geometry.dispose(); const m = (o.material as MeshBasicMaterial); if (m.map) { m.map.dispose(); m.dispose(); } } });
       plaque.clear();
       const px = 512, tw = shape >= 1 ? px : Math.round(px * shape), th = shape >= 1 ? Math.round(px / shape) : px;
-      const b = board(tw, th, (g) => { g.fillStyle = pale ? C.ink : "#fff"; g.fillRect(0, 0, tw, th); g.imageSmoothingQuality = "high"; g.drawImage(art, 0, 0, tw, th); });
+      const b = board(tw, th, (g) => { g.fillStyle = C[wall]; g.fillRect(0, 0, tw, th); g.imageSmoothingQuality = "high"; g.drawImage(art, 0, 0, tw, th); });
       b.paint();
-      plaque.add(box(w + 0.32, h + 0.28, 0.1, pale ? M.ink : M.white, 0.05), at(new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map: b.tex })), 0, 0, 0.053));
+      plaque.add(box(w + 0.32, h + 0.28, 0.1, M[wall], 0.05), at(new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map: b.tex })), 0, 0, 0.053));
       plaque.visible = true;
       await tween(0.6, (v) => { plaque.scale.setScalar(Math.max(0.001, v)); plaque.position.z = D / 2 + 0.04 + (1 - v) * 0.8; }, back);
     },

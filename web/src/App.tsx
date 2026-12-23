@@ -7,7 +7,7 @@ import { Questions } from "./components/Questions.tsx";
 import { Results } from "./components/Results.tsx";
 import { ScanView } from "./components/ScanView.tsx";
 import { Stage, type Inset } from "./components/Stage.tsx";
-import { direct, NOTHING, type Shown } from "./lib/director.ts";
+import { direct, hang, NOTHING, type Shown } from "./lib/director.ts";
 import { verdict } from "./lib/copy.ts";
 import { Feed, runExample, runLive } from "./lib/scan.ts";
 import type { Diorama, Station } from "./scene.ts";
@@ -57,6 +57,8 @@ export function App() {
     else if (view.name === "results") scene.current?.address(view.report.host);
     else view.feed.plan.promise.then((p) => scene.current?.address(p.host)).catch(() => {});
   }, [address, view, sceneReady]);
+  // A screenshot can take longer than the scan, or miss it when someone skips.
+  useEffect(() => { if (view.name === "results" && scene.current) hang(view.feed, scene.current); }, [view, tick, sceneReady]);
   useEffect(() => {
     document.title = view.name === "scan" ? `Checking ${view.host}` : view.name === "results" ? `${view.example ? "Example: " : ""}${verdict(view.report).title.replace(/\.$/, "")}: ${view.report.host}` : "Free cyber check | The Colab For Good";
   }, [view]);
