@@ -58,6 +58,8 @@ export class Alerts {
     return row !== null;
   }
   private get = (id: string) => this.db.prepare("SELECT * FROM alerts WHERE id = ?1").bind(id).first<Row>();
+  /** False when it has changed since we read it, such as someone just renewing. */
+  private removeSame = async (row: Row) => (await this.db.prepare("DELETE FROM alerts WHERE id = ?1 AND sealed = ?2 RETURNING id").bind(row.id, row.sealed).first()) !== null;
   private remove = (id: string) => this.db.prepare("DELETE FROM alerts WHERE id = ?1").bind(id).run();
   /**
    * Saves only if nobody else has changed or deleted it since we read it. Every sealed copy is different, so it
@@ -120,7 +122,7 @@ export class Alerts {
     const r = await this.v.open<Record_>(row.id, row.sealed), at = r.email.split("@")[1]!;
     if (at === r.domain && !sharedMail(at)) return this.activate(row, r, "mailbox");
     const now = this.c.now(), txt = await this.record(row.id, r.domain), links = await this.links(row.id);
-    if (!(await this.save(row, r, { status: "dns", expires: now + ALERTS.dnsMs, next: now + 3600_000 }))) return GONE;
+    if (!(await this.save(row, r, { status: "dns", expires: now + ALERTS.dnsMs, next: now + ALERTS.dnsEvery }))) return GONE;
     await this.send(r.email, mail.dnsMail(r.host, txt.name, txt.value, links)).catch(() => {}); // the page shows it as well
     return this.manage(await this.v.link("manage", row.id));
   }
@@ -144,7 +146,7 @@ export class Alerts {
     if (!o || o.row.status === "email") return GONE;
     const { row, r } = o;
     return ok({
-      token, state: row.status, host: r.host, domain: r.domain, proof: r.proof, lastLook: r.lastLook, renewBy: r.renewBy, askRenew: r.renewAsked, paused: this.c.paused === true,
+      token, state: row.status, host: r.host, domain: r.domain, email: r.email, consentAt: r.consentAt, proof: r.proof, lastLook: r.lastLook, renewBy: r.renewBy, askRenew: r.renewAsked, paused: this.c.paused === true,
       ...(row.status === "dns" ? { record: await this.record(row.id, r.domain), expires: row.expires_at } : {}),
     });
   }
@@ -228,15 +230,14 @@ export class Alerts {
     return count;
   }
 
-  private async end(id: string, r: Record_, reason: "renew" | "dns" | "optout"): Promise<false> {
-    await this.remove(id);
-    await this.send(r.email, mail.endMail(r.host, reason, this.c.on.origin)).catch(() => {});
+  private async end(row: Row, r: Record_, reason: "renew" | "dns" | "optout"): Promise<false> {
+    if (await this.removeSame(row)) await this.send(r.email, mail.endMail(r.host, reason, this.c.on.origin)).catch(() => {});
     return false;
   }
 
   /** An email that didn't go. Tries again tomorrow, then gives up on an address that no longer works. */
   private async unsent(row: Row, r: Record_): Promise<false> {
-    if (r.unsent >= ALERTS.unsent) await this.remove(row.id);
+    if (r.unsent >= ALERTS.unsent) await this.removeSame(row);
     else await this.save(row, r, { status: "active", expires: null, next: this.c.now() + ALERTS.retry });
     return false;
   }
@@ -244,17 +245,19 @@ export class Alerts {
   /** True when an alert was sent. */
   private async look(row: Row): Promise<boolean> {
     const now = this.c.now(), { id } = row, r = await this.v.open<Record_>(id, row.sealed);
-    const later = (ms: number) => this.save(row, r, { status: "active", expires: null, next: now + ms });
-    if (optedOut(r.host)) return this.end(id, r, "optout");
+    // Once we've asked about renewing, never sleep past the day we said we'd delete it.
+    const later = (ms: number) => this.save(row, r, { status: "active", expires: null, next: r.renewAsked && r.renewBy !== null ? Math.min(now + ms, r.renewBy + ALERTS.renewGrace) : now + ms });
+    if (optedOut(r.host)) return this.end(row, r, "optout");
     if (row.status === "dns") {
       if ((await this.txt(id, r.domain)) === "found") await this.activate(row, r, "dns");
-      else await this.db.prepare("UPDATE alerts SET next_at = ?2 WHERE id = ?1").bind(id, now + 3600_000).run();
+      else await this.db.prepare("UPDATE alerts SET next_at = ?2 WHERE id = ?1").bind(id, now + ALERTS.dnsEvery).run();
       return false;
     }
 
     // First, so that a domain or mailbox that has stopped working can't keep a sign-up alive.
-    if (r.renewBy !== null && r.renewAsked && now > r.renewBy + ALERTS.renewGrace) return this.end(id, r, "renew");
+    if (r.renewBy !== null && r.renewAsked && now >= r.renewBy + ALERTS.renewGrace) return this.end(row, r, "renew");
     if (r.renewBy !== null && !r.renewAsked && now > r.renewBy) {
+      if (r.unsent >= ALERTS.unsent) return this.unsent(row, r);
       // Counted before it's sent, so a crash can't have us asking for ever. The 30 days start when we ask.
       Object.assign(r, { renewBy: now, unsent: r.unsent + 1 });
       if (!(await later(ALERTS.again))) return false;
@@ -271,7 +274,7 @@ export class Alerts {
       const found = await this.txt(id, r.domain);
       if (found === "unsure") { await later(ALERTS.again); return false; }
       r.missing = found === "missing" ? r.missing + 1 : 0;
-      if (r.missing >= 3) return this.end(id, r, "dns");
+      if (r.missing >= 3) return this.end(row, r, "dns");
       if (r.missing) { await later(ALERTS.retry); return false; } // no proof, so no check
     }
 

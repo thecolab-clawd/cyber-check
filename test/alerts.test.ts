@@ -138,8 +138,9 @@ describe("signing up", () => {
     for (const e of ["jo@trust.nz", "JO@trust.nz", "jo+1@trust.nz", "jo+2@trust.nz", "jo+3@trust.nz"]) await t.signup(e);
     for (const a of ["a.nz", "b.nz", "c.nz"]) await t.signup("jo@trust.nz", a);
     expect(t.sent.length).toBe(ALERTS.perMailbox);
-    for (let i = 0; i < 20; i++) await t.signup(`p${i}@trust.nz`);
+    for (let i = 0; i < 60; i++) await t.signup(`p${i}@${i}.org.nz`);
     expect(t.sent.length).toBeLessThan(ALERTS.perCaller); // one computer
+    t.sent.length = 0; t.later(DAY); t.from("203.0.113.201");
     for (let i = 0; i < 40; i++) { t.from(`203.0.113.${i}`); await t.signup(`q${i}@trust.nz`); }
     expect(t.sent.length).toBe(ALERTS.perMailDomain); // many computers, one organisation
     for (let i = 0; i < 40; i++) { t.from(`203.0.113.${i + 50}`); await t.signup(`q${i}@gmail.com`); }
@@ -308,6 +309,26 @@ describe("awkward moments", () => {
     for (let i = 0; i < 10; i++) await week();
     expect(t.sent).toEqual([]);
     expect(t.rows("SELECT * FROM alerts").length).toBe(1);
+  });
+  it("deletes on the day we said, not at the next weekly look", async () => {
+    await t.on(); await t.run(); await sixMonths(); await week();
+    t.later(ALERTS.renewGrace - HOUR); await t.run();
+    expect(t.rows("SELECT * FROM alerts").length).toBe(1);
+    t.later(HOUR); await t.run();
+    expect(t.rows("SELECT * FROM alerts")).toEqual([]);
+  });
+  it("doesn't delete someone who renews at the last moment", async () => {
+    await t.signup("me@gmail.com");
+    const { body } = await t.call("confirm", { token: t.link("confirm") }), proof = { "_colab-check.trust.nz TXT": [txt(body.record.value)] };
+    t.dns({ ...GOOD, ...proof });
+    await t.call("verify", { token: body.token }); await t.run(); await sixMonths(); await week();
+    const token = t.link("renew");
+    t.dns(GOOD); t.later(7 * DAY); await t.run(); t.later(DAY); await t.run(); // missing twice
+    t.later(DAY); t.sent.length = 0;
+    // The third lookup says it's missing, but it comes back before we act on that.
+    t.during(async () => { t.dns({ ...GOOD, ...proof }); expect((await t.call("renew", { token })).status).toBe(200); t.dns(GOOD); });
+    await t.run();
+    expect([t.rows("SELECT * FROM alerts").length, t.sent]).toEqual([1, []]);
   });
   it("turns on once when two tabs find the record together", async () => {
     await t.signup("me@gmail.com");

@@ -56,7 +56,7 @@ Needs the Workers Paid plan (from US$5 a month), because Cloudflare only [sends 
 1. **Sending address.** In the Cloudflare dashboard, open Email Sending, choose Onboard Domain and use a subdomain such as `check.thecolab.dev`. The domain has to use Cloudflare DNS. It adds SPF and DKIM records, and **a strict DMARC record if there isn't one**. If anything else sends email from that name, sort that out first.
 2. **Turn off sent-message previews** for that domain. They keep a copy of each email for about seven days. They're [on by default for new domains](https://developers.cloudflare.com/email-service/platform/changelog/).
 3. **Database:** `npx wrangler d1 create cyber-check-alerts --location oc`. Put the ID it prints into the `d1_databases` line.
-4. In `env.production`, remove the `//` in front of `"d1_databases"` and `"send_email"`. Check `ALERTS_ORIGIN` and `ALERTS_FROM` are right.
+4. In `env.production`, remove the `//` in front of `"d1_databases"` and `"send_email"`. Check `ALERTS_ORIGIN` is the address the production site really uses, because every emailed link points there, and that `ALERTS_FROM` is right.
 5. **Create the tables:** `npx wrangler d1 migrations apply cyber-check-alerts --env production --remote`
 6. **Set the secret:** `openssl rand -base64 48 | npx wrangler secret put ALERTS_SECRET --env production`. Nobody needs to see it or keep a copy. Never change it while people are signed up, or their sign-ups become unreadable.
 7. Set `"ALERTS": "on"` and deploy. If any part is missing, alerts stay off and the rest of the site works as normal.
@@ -68,4 +68,4 @@ Needs the Workers Paid plan (from US$5 a month), because Cloudflare only [sends 
 - Check the emails don't land in junk, and that Gmail's own unsubscribe button works.
 - Leave one sign-up on overnight, then open its link. "Last looked" should show a time.
 
-**To switch it off:** set `"ALERTS": "off"` and deploy. Sign-ups, checks and emails stop. People can still see, renew and stop their alerts, as long as the database, email and secret stay in place. The hourly clean-up keeps running, and deletes everyone after about 60 days off. If it's for good, delete the lot: `npx wrangler d1 delete cyber-check-alerts`. A deleted list means old unsubscribe links stop working, but no more emails can be sent.
+**To switch it off:** set `"ALERTS": "off"` and deploy. Sign-ups, checks and emails stop. People can still see, renew and stop their alerts, as long as the database, email and secret stay in place. The hourly clean-up keeps running, and deletes everyone after about two months off. If it's for good, delete the lot: `npx wrangler d1 delete cyber-check-alerts`, and put the `//` back in front of `"d1_databases"` before the next deploy. A deleted list means old unsubscribe links stop working, but no more emails can be sent.

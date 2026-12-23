@@ -5,7 +5,7 @@ import { Button, cn } from "./components/ui.tsx";
 import { nzDate } from "./lib/copy.ts";
 import "./styles.css";
 
-interface State { token: string; state: "dns" | "active"; paused: boolean; host: string; domain: string; proof: "mailbox" | "dns" | null; lastLook: number | null; renewBy: number | null; askRenew: boolean; record?: { name: string; value: string }; expires?: number }
+interface State { token: string; state: "dns" | "active"; paused: boolean; host: string; email: string; consentAt: number; domain: string; proof: "mailbox" | "dns" | null; lastLook: number | null; renewBy: number | null; askRenew: boolean; record?: { name: string; value: string }; expires?: number }
 type Kind = "confirm" | "manage" | "renew" | "stop" | "block";
 
 /** Links carry their secret after the #, which browsers never send to a server. */
@@ -62,18 +62,20 @@ function Page() {
     heading = "One more step.";
     body = (
       <>
-        <p>Your email is confirmed. Now show that you look after <b className="font-semibold text-ink">{data.domain}</b>, by adding this TXT record to its DNS settings. Whoever set up your domain or email will know where.</p>
+        <p>Your email, <span className="[overflow-wrap:anywhere]">{data.email}</span>, is confirmed. Now show that you look after <b className="font-semibold text-ink">{data.domain}</b>, by adding this TXT record to its DNS settings. Whoever set up your domain or email will know where.</p>
         <div className="mt-5 space-y-3"><Copy label="Name" value={data.record.name} /><Copy label="Value" value={data.record.value} /></div>
-        <p className="mt-4 text-[.95rem] text-muted">Some providers add your domain to the name for you. If so, enter only _colab-check. We've emailed you these details too. We'll keep looking until {date(data.expires!)}, then delete the request.</p>
-        <div className="mt-6 flex flex-wrap gap-3"><Button disabled={busy} onClick={() => void act("verify", data.token)}>{busy ? "Looking" : "I've added it. Check now"}</Button><StopButton /></div>
+        <p className="mt-4 text-[.95rem] text-muted">Some providers add your domain to the name for you. If so, enter only _colab-check. We've emailed you these details too. {data.paused ? "Alerts are switched off for now, so we aren't looking for it." : "We'll keep looking."} We delete the request on {date(data.expires!)} if we haven't found it.</p>
+        <div className="mt-6 flex flex-wrap gap-3">{!data.paused && <Button disabled={busy} onClick={() => void act("verify", data.token)}>{busy ? "Looking" : "I've added it. Check now"}</Button>}<StopButton /></div>
       </>
     );
   } else if (data) {
     heading = `Alerts are ${data.paused ? "paused" : "on"} for ${data.host}.`;
     body = (
       <>
-        <p>{data.paused ? "We've switched alerts off for everyone for now, so we aren't checking. If they're off for 60 days, we delete your details." : "We look about once a week, and email you only if something new needs a look."}</p>
+        <p>{data.paused ? "We've switched alerts off for everyone for now, so we aren't checking. If they're off for about two months, we delete your details." : "We look about once a week, and email you only if something new needs a look."}</p>
         <dl className="mt-6 divide-y divide-line border-y border-line [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-x-6 [&>div]:py-3 [&_dd]:font-semibold [&_dd]:text-ink">
+          <div><dt>Emails go to</dt><dd className="[overflow-wrap:anywhere]">{data.email}</dd></div>
+          <div><dt>You agreed on</dt><dd>{date(data.consentAt)}</dd></div>
           <div><dt>Last looked</dt><dd>{data.lastLook ? date(data.lastLook) : "Not yet. The first look is within a few hours"}</dd></div>
           <div><dt>How you showed it's yours</dt><dd>{data.proof === "dns" ? "A TXT record. Leave it in place" : "An email address at the domain"}</dd></div>
           {data.renewBy && <div><dt>{data.askRenew ? "Keep them on by" : "We'll ask if you still want these"}</dt><dd>{data.askRenew ? `${date(data.renewBy + 30 * 86400_000)}, using the link we emailed` : date(data.renewBy)}</dd></div>}

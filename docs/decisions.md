@@ -37,6 +37,7 @@
 | New rules never set off an alert by themselves | That's our change, not theirs. A real change that lands in the same week can be missed |
 | The same check stays quiet for 30 days after an alert, then speaks up if it's broken again | Some settings come and go. One reminder is enough |
 | Only a fresh emailed link can renew alerts, and only once | Someone who has left could still have an old one |
+| A change is marked as sent just before we email | A crash at that moment loses one alert instead of sending it twice |
 | Links open a page with a button | Some mail systems open every link to scan it, which would confirm or cancel by accident |
 | The sign-up form gives the same answer whoever has signed up | It can't be used to find out who has alerts |
 | Any private address among a site's DNS answers stops the visit | Safer than picking the public one |
@@ -50,6 +51,7 @@
 - **Our list of shared email providers can't be complete.** A small provider that's missing would let its customers sign up that provider's own domain, and nobody else's.
 - **Losing or changing `ALERTS_SECRET` makes every sign-up unreadable.** There is no way back, so people would have to sign up again.
 - Alerts run up to 20 checks an hour, about 3,000 sign-ups a week. More than that and checks get later, not lost.
+- While alerts are switched off, the 30-day renewal deletion waits too. The two-month clean-up still runs.
 - Email can fail for days. After eight failed tries, a day apart, we delete the sign-up.
 - Header checks look at the homepage only. Of the settings a page can add for itself, only a content policy in a meta tag is read.
 - SPF records with several lookups that find nothing can fail at some mail systems. We don't count those.

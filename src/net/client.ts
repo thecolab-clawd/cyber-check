@@ -102,7 +102,7 @@ export class Client {
   private used = 0;
   private active = 0;
   private readonly waiting: (() => void)[] = [];
-  private readonly deadline: number;
+  private deadline: number;
   private readonly dnsCache = new Map<string, Promise<DnsAnswer>>();
 
   private readonly mode: Mode;
@@ -209,6 +209,9 @@ export class Client {
     if (!target.ok || target.host !== host || optedOut(host) || !this.canVisit(host)) return false;
     return (await this.addressState(host).catch(() => "error")) === "public";
   }
+
+  /** Allows a little more time, for pictures only. The number of requests stays the same. */
+  extend(ms: number): void { this.deadline = Math.max(this.deadline, Date.now() + ms); }
 
   /** Requests this check can still make. */
   get left(): number { return LIMITS.requests - this.used; }

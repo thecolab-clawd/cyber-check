@@ -33,7 +33,8 @@ export async function sendPictures(c: Client, { url, identity }: PictureJob, opt
     const p = await takeScreen(opts.browser, url, await allowedHosts(c, host, identity.hosts, opts.preview), opts.gone);
     if (p) return send("screen", p);
   }
-  if (identity.cover) {
+  if (identity.cover && !opts.gone?.aborted) {
+    c.extend(5000); // a slow screenshot may have used up the time
     const p = await c.picture(identity.cover);
     if (p) send("cover", p);
   }
