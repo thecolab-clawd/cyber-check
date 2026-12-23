@@ -9,7 +9,7 @@ Decided 22 December 2026. **Not legal advice, and no lawyer has reviewed it.** T
 | Rule | Why |
 |---|---|
 | **Only the person who asked sees the result.** They must tick the permission box first | A result shown to the public has less legal protection and could shame a small charity |
-| **Nothing is stored or published.** No share links, league tables, search or totals by site. People can print or save their own copy | A list of sites with old software is a shopping list for attackers |
+| **Nothing is published, and an ordinary check stores nothing.** Alerts store the last pass or fix for each check, encrypted, for people who signed up and proved the domain is theirs. No share links, league tables, search or totals by site. People can print or save their own copy | A list of sites with old software is a shopping list for attackers |
 | **One address at a time.** No bulk checks | Keeps it useful to owners and slow for anyone hunting for targets |
 | **Every software finding shows its evidence**, 120 characters at most. Never page text, email addresses or cookie values | People can check us, and private details stay out |
 | **No CVE numbers beside a site.** (A CVE is the public ID for a known weakness.) If a notice's title has one, show "Security notice for WordPress" and the date instead | A CVE beside a site reads as "this site has this hole". We haven't tested that |
@@ -38,15 +38,28 @@ Decided 22 December 2026. **Not legal advice, and no lawyer has reviewed it.** T
 - **Put this beside the software list:** "We only looked at your homepage. We didn't test for weaknesses, and there may be software we can't see. Back up and talk to whoever looks after your site before you change anything."
 - **Put "Something wrong? Tell us" on every result**, with a contact link.
 
+## Pictures of the site
+
+- **Title, logo and icon** come from the homepage. If the page doesn't clearly name its logo, say "The logo is our best guess". With no picture at all, show the first letter of the name.
+- **A screenshot** appears only if that extra is on. Otherwise use the picture the site offers for sharing, labelled as that.
+- Ask "Is this your homepage?" It helps people spot a mistyped address or a site that sends them elsewhere.
+- Always show the address beside the picture, and say it belongs to the site's owner.
+
+## Alert emails
+
+- Say which area changed, such as "Email: 1 setting needs a look". Never the finding, evidence or product name.
+- Say it may be a change they made on purpose, and link to a fresh check.
+- Never say that no email means everything is fine.
+
 ## The example report
 
-It's a made-up organisation at `example.org`, built from a fixed file. No real site is checked when it opens. "Example, not a real organisation" stays on screen and on any printed copy. It uses the same wording rules as a real result and shows a mix of passes, fixes and "couldn't confirm". Never base it on a real charity, even with the name removed.
+It's a made-up organisation at `example.org`, built from a fixed file. No real site is checked when it opens. "Example, not a real organisation" stays on screen and on any printed copy. It uses the same wording rules as a real result and shows a mix of passes, fixes and "couldn't confirm". The logo and homepage picture are made up too. Never base it on a real charity, even with the name removed.
 
 ## Left out on purpose
 
-- **security.txt and any other address.** We open the homepage and nothing else.
+- **security.txt and any other page.** We open the homepage, the pictures it points to and, if it names no icon, `/favicon.ico`.
 - **"Your site is secure"**, overall grades and scores. We see too little to support them.
-- **Telling an owner that someone checked their site.** We don't contact anyone.
+- **Telling an owner that someone checked their site.** We only email people who signed up for alerts themselves.
 
 ## Before launch
 

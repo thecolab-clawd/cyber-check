@@ -5,9 +5,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import type { Report, Result } from "../../../src/checks/run.ts";
 import type { Diorama, Station } from "../scene.ts";
 import { AREAS, asText, onlySmall, count, nzTime, PRIORITY, plural, topFixes, verdict } from "../lib/copy.ts";
+import type { Shots } from "../lib/pictures.ts";
 import { FindingRow } from "./Finding.tsx";
 import { MailFlow } from "./MailFlow.tsx";
 import { NewsSection } from "./News.tsx";
+import { PageSeen, SiteMark, siteName, type SiteInfo } from "./Site.tsx";
+import { SignUp } from "./SignUp.tsx";
 import { SoftwareSection } from "./Software.tsx";
 import { Button, Card, cn, Host } from "./ui.tsx";
 
@@ -58,7 +61,7 @@ function TopFix({ r, i, calm, onOpen }: { r: Result; i: number; calm: boolean; o
 }
 
 const PLACES: { s: Station; to: string; name: string }[] = [
-  { s: "email", to: "email", name: "Email" }, { s: "website", to: "website", name: "Website" }, { s: "domain", to: "domain", name: "Domain" }, { s: "software", to: "software", name: "Software" }, { s: "news", to: "news", name: "Alerts" },
+  { s: "email", to: "email", name: "Email" }, { s: "website", to: "website", name: "Website" }, { s: "domain", to: "domain", name: "Domain" }, { s: "software", to: "software", name: "Software" }, { s: "news", to: "news", name: "Notices" },
 ];
 /** Which side of its marker a label sits on, so they never cover each other. */
 const SIDE: Record<string, string> = { domain: "translate(32px, -30%)", software: "translate(-50%, 28px)", news: "translate(-30%, calc(-100% - 34px))" };
@@ -143,8 +146,8 @@ function Menu({ items, example }: { items: (readonly [string, string])[]; exampl
   );
 }
 
-export function Results({ report, example, took, reduced, scene, preview, onAgain, onHeroSeen }: {
-  report: Report; example: boolean; took: number; reduced: boolean; /** Null when the miniature can't run here. */ scene: RefObject<Diorama | null> | null; preview: string | null; onAgain: () => void; onHeroSeen: (seen: boolean) => void;
+export function Results({ report, example, took, site, shots, reduced, scene, preview, alerts, onAgain, onHeroSeen }: {
+  report: Report; example: boolean; took: number; site: SiteInfo | null; shots: Shots; reduced: boolean; /** Null when the miniature can't run here. */ scene: RefObject<Diorama | null> | null; preview: string | null; /** The wording version, or null when alerts are off or make no sense here. */ alerts: string | null; onAgain: () => void; onHeroSeen: (seen: boolean) => void;
 }) {
   const title = useRef<HTMLHeadingElement>(null), hero = useRef<HTMLElement>(null);
   const [open, setOpen] = useState<string[]>([]);
@@ -174,15 +177,21 @@ export function Results({ report, example, took, reduced, scene, preview, onAgai
     try { await navigator.clipboard.writeText(asText(report, example)); setCopied("yes"); } catch { setCopied("no"); }
     setTimeout(() => setCopied(""), 3000);
   };
-  const nav = [["fix-first", calm ? "If you have time" : "Fix first", top.length > 0], ["email", "Email", true], ["website", "Website", true], ["domain", "Domain", true], ["software", "Software", true], ["news", "Alerts", true]] as const;
+  const nav = [["fix-first", calm ? "If you have time" : "Fix first", top.length > 0], ["email", "Email", true], ["website", "Website", true], ["domain", "Domain", true], ["software", "Software", true], ["news", "Notices", true], ["alerts", "Get alerts", alerts !== null]] as const;
 
   return (
     <div className="screen relative z-10">
       <section ref={hero} className="shell relative grid min-h-[min(46rem,calc(100svh-5.25rem))] content-start pb-8 lg:grid-cols-[1.05fr_1fr] lg:content-center lg:pt-4">
         <div className={scene ? "pt-[13.4rem] stubby:pt-[9.2rem] lg:pt-0" : "pt-6"}>
           {example && <p className="mb-3 inline-block rounded-full bg-ink px-3.5 py-1.5 text-[.875rem] font-semibold text-white sm:mb-4 sm:px-4 sm:text-[.95rem]">Example: made up, not a live result</p>}
-          <p className="text-lg font-semibold text-blue [overflow-wrap:anywhere]"><Host name={report.host} /></p>
-          <h1 ref={title} tabIndex={-1} className="mt-2 text-[clamp(2.4rem,9.6vw,5rem)] outline-none lg:text-[clamp(3.4rem,5.2vw,5rem)]">{v.title}</h1>
+          <div className="flex items-center gap-3">
+            <SiteMark small shots={shots} host={report.host} />
+            <div className="min-w-0 leading-snug">
+              <p className="text-lg font-semibold text-blue [overflow-wrap:anywhere]"><Host name={report.host} /></p>
+              {siteName(site) && <p className="line-clamp-2 text-[.95rem] text-muted [overflow-wrap:anywhere]">{siteName(site)}</p>}
+            </div>
+          </div>
+          <h1 ref={title} tabIndex={-1} className="mt-4 text-[clamp(2.4rem,9.6vw,5rem)] outline-none lg:text-[clamp(3.4rem,5.2vw,5rem)]">{v.title}</h1>
           <p className="mt-3 max-w-lg text-lg sm:mt-4 sm:text-xl">{v.line}</p>
           <div className="mt-6 max-w-xl sm:mt-8"><Tally report={report} /></div>
           <div className="mt-6 grid grid-cols-2 gap-2.5 max-sm:[&>button]:whitespace-nowrap max-sm:[&>button]:px-2 max-sm:[&>button]:text-[.95rem] max-sm:[&>button:first-child]:col-span-2 sm:mt-8 sm:flex sm:flex-wrap">
@@ -220,6 +229,7 @@ export function Results({ report, example, took, reduced, scene, preview, onAgai
             return (
               <Section key={a.id} id={a.id} tint={i % 2 === 0} title={a.question} lead={report.shared && a.id !== "website" ? "This address belongs to a shared service, so these settings are the service's, not yours." : ran.length ? `${a.name}: ${good} of ${ran.length} checks passed.` : undefined}>
                 {a.id === "email" && ownEmail && !report.shared && <div className="mb-4"><MailFlow results={report.results} reduced={reduced} /></div>}
+                {a.id === "website" && ran.length > 0 && <PageSeen shots={shots} host={report.host} site={site} />}
                 {ran.length ? <Area list={ran} ranks={ranks} />
                   : <Card className="p-6 sm:p-9"><h3 className="text-2xl">Not checked in this preview</h3><p className="mt-2 max-w-2xl">These {list.length} checks need us to open the homepage, and this preview only opens {preview}. They'll run for every address once the site is live.</p></Card>}
               </Section>
@@ -229,6 +239,7 @@ export function Results({ report, example, took, reduced, scene, preview, onAgai
 
         <Section id="software" tint={false} title="What is it all built on?" lead="Software we recognised from your homepage and public domain settings, compared with release and support dates from endoflife.date."><SoftwareSection s={report.software} preview={preview} /></Section>
         <Section id="news" tint title="On the noticeboard" lead="Recent security notices from official sources. Each one opens on the source's own website."><NewsSection news={report.news} now={report.checkedAt} checked={report.software !== null} /></Section>
+        {alerts && <Section id="alerts" title="Want us to keep an eye on it?" lead="We can look again about once a week and email you if something new needs a look. It's free, and off unless you turn it on."><SignUp host={report.host} domain={report.domain} version={alerts} /></Section>}
       </div>
     </div>
   );

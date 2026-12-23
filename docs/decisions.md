@@ -24,12 +24,35 @@
 | Passed checks and software with nothing to do are folded away | The report is a list of things to do. Everything is one tap away |
 | The fake letter's ending is worked out on the server from the full records | The page only gets shortened evidence, which could tell a different story from the finding |
 | In preview, thecolab.ai has no per-domain limit | It's our own site, and the limit is there to protect other people's. The limit per visitor still applies |
+| Pictures are fetched after every check has finished, from the requests left over | They can't slow down or change a result |
+| Pictures are redrawn in the browser before they're shown | What reaches the page is pixels we drew, not a stranger's file |
+| Logos drawn as SVG are used only if they contain nothing but plain shapes | An SVG can carry scripts and links. We refuse anything we don't recognise instead of trying to clean it |
+| Screenshots use Cloudflare's one-shot screenshot call, not a browser we drive | Far less code, no session to leave open, and no way for our code to click anything |
+| The screenshot may load files only from addresses named in the HTML we read, and only after checking they're public | A script can't send the browser somewhere else. Some pages will look plainer than they really do |
+| Alerts are stored in D1, not KV | A link that works once, and limits that count properly, need a real database |
+| Alert records are encrypted, with the key outside the database | A copy of the database alone gives away no email address or domain |
+| Emails go through Cloudflare | No extra company sees the addresses |
+| An email address at the domain, or a DNS record, proves control | Without it, anyone could watch another organisation for weak spots |
+| A change is seen twice, six hours apart, before we email | Settings and lookups can glitch |
+| New rules never set off an alert by themselves | That's our change, not theirs. A real change that lands in the same week can be missed |
+| The same check stays quiet for 30 days after an alert, then speaks up if it's broken again | Some settings come and go. One reminder is enough |
+| Only a fresh emailed link can renew alerts, and only once | Someone who has left could still have an old one |
+| A change is marked as sent just before we email | A crash at that moment loses one alert instead of sending it twice |
+| Links open a page with a button | Some mail systems open every link to scan it, which would confirm or cancel by accident |
+| The sign-up form gives the same answer whoever has signed up | It can't be used to find out who has alerts |
 | Any private address among a site's DNS answers stops the visit | Safer than picking the public one |
 
 ## Known limits
 
 - **DNS can change between our check and the visit.** Workers can't pin a connection to an address we've already checked. In production the visit leaves from Cloudflare's network with `global_fetch_strictly_public` set, which is what keeps it away from private systems. In preview only The Colab's own site can be visited.
 - **The rate limits are approximate.** Cloudflare counts them per location.
+- **The same is true of the screenshot.** We check addresses before the browser opens, and it looks them up again itself. It runs on Cloudflare's network, not ours. Cloudflare doesn't document how its allow-list treats redirects or WebSockets, so test both after switching it on. The worst case is a picture of a page the visitor couldn't otherwise see, so don't host anything private where Cloudflare's browsers can reach it.
+- **A mailbox isn't proof of authority.** Anyone with an address at a domain can sign it up, such as a student or a junior staff member. They would get a hint about where to look, not the details. They could run the free check anyway.
+- **Our list of shared email providers can't be complete.** A small provider that's missing would let its customers sign up that provider's own domain, and nobody else's.
+- **Losing or changing `ALERTS_SECRET` makes every sign-up unreadable.** There is no way back, so people would have to sign up again.
+- Alerts run up to 20 checks an hour, about 3,000 sign-ups a week. More than that and checks get later, not lost.
+- While alerts are switched off, the 30-day renewal deletion waits too. The two-month clean-up still runs.
+- Email can fail for days. After eight failed tries, a day apart, we delete the sign-up.
 - Header checks look at the homepage only. Of the settings a page can add for itself, only a content policy in a meta tag is read.
 - SPF records with several lookups that find nothing can fail at some mail systems. We don't count those.
 - If release data is more than 14 days old, nothing is called current. A copy from the day of release is built in as a fallback.

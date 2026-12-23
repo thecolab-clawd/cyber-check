@@ -43,6 +43,18 @@ export function layersFrom(s: SoftwareReport): Layer[] {
     .map((i) => ({ name: i.name, detail: i.version ?? (i.managed ? "provider updates it" : "version hidden"), tone: STATE[i.state].tone === "act" ? "act" : i.state === "current" ? "ok" : "plain", old: i.state === "unsupported" }));
 }
 
+/** Pictures that have arrived but aren't in the scene yet. */
+function waiting(feed: Feed) {
+  const { logo, icon, screen, cover } = feed.shots, sign = logo ?? icon, page = screen ?? cover;
+  return { sign: sign === feed.up.logo ? undefined : sign, page: page === feed.up.page ? undefined : page };
+}
+/** Puts up whatever is waiting without moving the camera. Also used on the results, for pictures that arrive late. */
+export function hang(feed: Feed, d: Diorama): void {
+  const { sign, page } = waiting(feed);
+  if (sign) { feed.up.logo = sign; void d.logo(sign.canvas, sign.back); }
+  if (page) { feed.up.page = page; void d.board(page.canvas); }
+}
+
 export interface Direct { feed: Feed; scene: () => Diorama | null; show: (s: Partial<Shown>) => void; skipped: () => boolean; reduced: boolean; signal: AbortSignal }
 
 /**
@@ -58,6 +70,26 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   const stop = () => { if (signal.aborted) throw new DOMException("Stopped", "AbortError"); };
   const act = async (run: (d: Diorama) => Promise<unknown>) => { const d = scene(); if (d) await run(d); };
 
+  /** Puts up the site's own front page and logo once they've arrived. Whatever hasn't is left for the next stop. */
+  const dress = async (beat: boolean) => {
+    const d = scene(), { sign, page } = waiting(feed);
+    if (!d || (!sign && !page)) return;
+    if (!beat) return void hang(feed, d);
+    if (page) {
+      show({ caption: page.kind === "screen" ? "Here's the page our browser saw" : "Here's the picture this page asks others to share", current: null });
+      feed.up.page = page;
+      await Promise.all([d.front("page"), d.board(page.canvas)]);
+      await pause(1300);
+    }
+    if (sign) {
+      show({ caption: sign.kind === "icon" ? "The site's icon goes up over the door" : sign.sure ? "The site's logo goes up over the door" : "This looks like the site's logo, so up it goes", current: null });
+      feed.up.logo = sign;
+      await Promise.all([d.front("logo"), d.logo(sign.canvas, sign.back)]);
+      await pause(800);
+    }
+    stop();
+  };
+
   const revealed = new Map<CheckId, Result>();
   const plan = await feed.plan.promise;
   scene()?.address(plan.host);
@@ -65,6 +97,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   for (const { area, caption } of STOPS) {
     const checks = plan.checks.filter((c) => c.area === area && c.runs && c.id !== "software");
     if (!checks.length) continue; // not running, so not acted out
+    await dress(true);
     show({ station: area as Station, caption, current: checks[0]!.id });
     await Promise.all([act((d) => d.go(area as Station)), pause(500)]);
     void act((d) => d.sweep(area as Station));
@@ -108,6 +141,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
     stop();
   }
 
+  await dress(true);
   if (plan.softwareRuns) {
     show({ station: "software", caption: "Software: what is it built on?" });
     await act((d) => d.go("software"));
@@ -130,6 +164,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   show({ station: "news", caption: n ? (n > 5 ? `Pinning up the first 5 of ${n} security notices` : `Pinning up ${n} recent security ${n === 1 ? "notice" : "notices"}`) : "No security notices to show right now", news: n });
   if (n) { await act((d) => d.go("news")); await act((d) => d.pin(n)); await pause(700); }
 
+  await dress(false);
   const report = await feed.done.promise, first = topFixes(report)[0];
   // The lamps only come on when there was something good to say and nothing we had to leave open.
   const clear = report.results.some((r) => r.status === "pass") && report.results.every((r) => r.status === "pass");

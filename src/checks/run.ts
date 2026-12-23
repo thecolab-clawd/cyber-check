@@ -3,6 +3,8 @@ import { pickNews } from "../feeds/news.ts";
 import type { Feeds, News } from "../feeds/types.ts";
 import type { Client, DnsAnswer } from "../net/client.ts";
 import { tidy } from "../net/tidy.ts";
+import { readIdentity } from "../site/identity.ts";
+import type { PictureJob } from "../site/pictures.ts";
 import { detectSoftware } from "../software/detect.ts";
 import type { SoftwareReport } from "../software/types.ts";
 import { assess, softwareFinding } from "../software/versions.ts";
@@ -57,6 +59,8 @@ export interface RunOptions {
   mode: Mode; shared?: boolean; feeds: Feeds | null; now?: Date;
   /** Told about each thing as it happens, so the page can show real progress. */
   emit?: (e: ScanEvent) => void;
+  /** Told what the homepage calls itself, for fetching its pictures once the checks are done. */
+  seen?: (job: PictureJob) => void;
 }
 
 /** Null means the domain doesn't exist, so there is nothing to report on. */
@@ -86,6 +90,12 @@ export async function runChecks(c: Client, host: string, domain: string, opts: R
   // The website goes first so a long SPF record can't use up its share of requests.
   const site = canVisit ? checkWebsite(c, host, found) : null;
   if (!site) for (const id of WEBSITE_CHECKS) found({ id, status: "not_available", summary: "Not available in this preview." });
+  void site?.then((v) => {
+    if (!usablePage(v) || v.html === null) return;
+    const identity = readIdentity(v.last.url, v.html);
+    emit({ t: "site", name: identity.name, title: identity.title, ms: ms() });
+    opts.seen?.({ url: v.last.url, identity });
+  }).catch(() => {});
   const settings = shared
     ? NOT_YOURS.map((id) => found({ id, status: "unconfirmed", summary: "This address belongs to a shared service, so these settings are the service's, not yours. If you have your own domain, check that." }))
     : [checkSpf(c, domain), checkDmarc(c, domain), checkMx(c, domain), checkMtaSts(c, domain), checkTlsRpt(c, domain),

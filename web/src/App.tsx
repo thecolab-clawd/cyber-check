@@ -7,12 +7,12 @@ import { Questions } from "./components/Questions.tsx";
 import { Results } from "./components/Results.tsx";
 import { ScanView } from "./components/ScanView.tsx";
 import { Stage, type Inset } from "./components/Stage.tsx";
-import { direct, NOTHING, type Shown } from "./lib/director.ts";
+import { direct, hang, NOTHING, type Shown } from "./lib/director.ts";
 import { verdict } from "./lib/copy.ts";
 import { Feed, runExample, runLive } from "./lib/scan.ts";
 import type { Diorama, Station } from "./scene.ts";
 
-type View = { name: "home" } | { name: "scan"; feed: Feed; example: boolean; host: string } | { name: "results"; report: Report; example: boolean; took: number };
+type View = { name: "home" } | { name: "scan"; feed: Feed; example: boolean; host: string } | { name: "results"; report: Report; example: boolean; took: number; feed: Feed };
 
 const useReduced = () => {
   const q = "(prefers-reduced-motion: reduce)";
@@ -35,7 +35,8 @@ export function App() {
   const [view, setView] = useState<View>({ name: "home" });
   const [shown, setShown] = useState<Shown>(NOTHING);
   const [tick, bump] = useReducer((n: number) => n + 1, 0);
-  const [address, setAddress] = useState("");
+  // An alert email's link fills in the address, but the visitor still starts the check.
+  const [address, setAddress] = useState(() => /^#check=([a-z0-9.-]{1,253})$/.exec(location.hash)?.[1] ?? "");
   const [error, setError] = useState("");
   const [config, setConfig] = useState<Config | null>(null);
   const [spot, setSpot] = useState<Station>("home");
@@ -56,6 +57,8 @@ export function App() {
     else if (view.name === "results") scene.current?.address(view.report.host);
     else view.feed.plan.promise.then((p) => scene.current?.address(p.host)).catch(() => {});
   }, [address, view, sceneReady]);
+  // A screenshot can take longer than the scan, or miss it when someone skips.
+  useEffect(() => { if (view.name === "results" && scene.current) hang(view.feed, scene.current); }, [view, tick, sceneReady]);
   useEffect(() => {
     document.title = view.name === "scan" ? `Checking ${view.host}` : view.name === "results" ? `${view.example ? "Example: " : ""}${verdict(view.report).title.replace(/\.$/, "")}: ${view.report.host}` : "Free cyber check | The Colab For Good";
   }, [view]);
@@ -89,9 +92,11 @@ export function App() {
     return () => io.disconnect();
   }, [view.name]);
 
+  const close = () => { if (view.name !== "home") view.feed.close(); };
   // ---------- a check, live or recorded ----------
   const start = async (example: boolean) => {
     if (!example) ticked.current = true;
+    close();
     stop.current?.abort();
     const control = (stop.current = new AbortController());
     storyRun.current++;
@@ -113,7 +118,7 @@ export function App() {
       scene.current?.settle();
       setHeroSeen(true);
       if (!example) setAllowed(false); // the next address needs its own tick
-      setView({ name: "results", report, example, took: feed.took });
+      setView({ name: "results", report, example, took: feed.took, feed });
     } catch (e) {
       if (control.signal.aborted) return;
       setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
@@ -121,9 +126,9 @@ export function App() {
     }
   };
   const home = () => {
+    setView((v) => { if (v.name !== "home") v.feed.close(); return { name: "home" }; });
     stop.current?.abort();
     scene.current?.settle();
-    setView({ name: "home" });
     scrollTo({ top: 0, behavior: "instant" });
     void tour("home");
     requestAnimationFrame(() => document.getElementById("address")?.focus({ preventScroll: true }));
@@ -146,14 +151,14 @@ export function App() {
             <Hero onSeen={seen}><CheckForm address={address} setAddress={(a) => { setAddress(a); if (ticked.current) { ticked.current = false; setAllowed(false); } }} allowed={allowed} setAllowed={setAllowed} onStart={() => void start(false)} onExample={() => void start(true)} error={error} config={config} /></Hero>
             <Story onSeen={seen} />
             <div ref={end} />
-            <WeNever />
+            <WeNever alerts={!!config?.alerts} />
             <Questions />
           </>
         )}
         {view.name === "scan" && <ScanView feed={view.feed} tick={tick} shown={shown} host={view.host} example={view.example} stage={sceneReady} onHeader={setHead} onSkip={skip} onCancel={home} />}
         {view.name === "results" && (
           <>
-            <Results report={view.report} example={view.example} took={view.took} reduced={reduced} scene={sceneReady ? scene : null} preview={preview} onAgain={home} onHeroSeen={setHeroSeen} />
+            <Results report={view.report} example={view.example} took={view.took} site={view.feed.site} shots={view.feed.shots} reduced={reduced} scene={sceneReady ? scene : null} preview={preview} alerts={!view.example && !view.report.shared ? (config?.alerts?.version ?? null) : null} onAgain={home} onHeroSeen={setHeroSeen} />
             <Questions />
           </>
         )}
