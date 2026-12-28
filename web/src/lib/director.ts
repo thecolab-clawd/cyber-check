@@ -90,17 +90,22 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   /** Puts up the site's own front page and logo once they've arrived. Whatever hasn't is left for the next stop. */
   const dress = async () => {
     const { sign, page } = waiting(feed);
-    if (!scene() || (!sign && !page)) return;
+    const d = scene();
+    if (!d || (!sign && !page)) return;
+    // The real logo can land after the icon is up. It takes the icon's place quietly, so nothing is acted out twice.
+    const again = sign && feed.up.logo;
+    if (again) { stop(); feed.up.logo = sign; void d.logo(sign.canvas, sign.back); }
+    if (again && !page) return;
     show({ current: null });
     if (page) {
       say(page.kind === "screen" ? "Here's the page our browser saw" : "Here's the picture this page asks others to share");
       feed.up.page = page;
       await beat(1000, (d) => Promise.all([d.front("page"), d.board(page.canvas)]));
     }
-    if (sign) {
+    if (sign && !again) {
       say(sign.kind === "icon" ? "The site's icon goes up over the door" : sign.sure ? "The site's logo goes up over the door" : "This looks like the site's logo, so up it goes");
       feed.up.logo = sign;
-      await beat(800, (d) => Promise.all([d.front("logo"), d.logo(sign.canvas, sign.back)]));
+      await beat(950, (d) => Promise.all([d.front("logo"), d.logo(sign.canvas, sign.back)]));
     }
   };
 

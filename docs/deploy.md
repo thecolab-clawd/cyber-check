@@ -29,9 +29,68 @@ These couldn't be tested before a real deploy:
 
 Consider adding Cloudflare Turnstile if bots find it. Watch the abuse address for complaints.
 
-## Updating to version 2.1
+## Updating the live site to 0.3
 
-Merge, then `npm install` and `npm run deploy`. Both extras stay off, and the site's title, logo and icon appear without any setup. If you added `routes` or a KV ID to your own copy of `wrangler.jsonc`, keep them.
+This release adds the matching numbers, the shorter scan, and the site's own title, logo and icon. **Leave `SCREENSHOTS` and `ALERTS` set to `"off"`.** Each has its own setup below, and alerts need sign-off from people first.
+
+You need Node 22.18 or later, and a Cloudflare login for the account that already runs the live site. A token made from Cloudflare's "Edit Cloudflare Workers" template should do. It has to cover the `thecolab.dev` zone if the config sets a route there.
+
+**1. Get the code and test it**
+
+```sh
+git checkout main && git pull   # after the pull request is merged
+npm ci
+npm test && npm run typecheck
+npm run build                   # a dry run. Nothing is uploaded
+```
+
+The list of bindings should show `FEEDS`, `LIMIT_CLIENT`, `LIMIT_TARGET`, `MODE ("production")`, `SCREENSHOTS ("off")` and `ALERTS ("off")`, and no browser, database or email binding.
+
+**2. Compare the settings before you overwrite them**
+
+The repo has no `routes` and no ID for `FEEDS`, so whoever deployed last may have had their own changes to `wrangler.jsonc`, or set things in the dashboard. Deploying [replaces dashboard routes and variables](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth) with what's in the file.
+
+- Find the copy that was used for the live site and run `git diff wrangler.jsonc` in it. Carry over `name`, `routes`, `workers_dev`, any KV `id` and any changed rate limit `namespace_id`. Keep the new `vars` and `triggers` from this version.
+- If that copy is gone, look in the dashboard at the Worker behind `check.thecolab.dev`: its name, domains and routes, and bindings.
+- **The Worker's name must match.** `env.production` calls it `cyber-check`. A different name would make a second Worker with an empty `FEEDS`.
+- With the same name and no ID, Wrangler 4.176.2 keeps using the store that's already connected. If it offers to create a new one, stop and check the name.
+- If Wrangler warns that the dashboard settings differ, read the list before you say yes.
+
+**3. Write down the version to go back to**
+
+```sh
+npx wrangler deployments status --env production
+```
+
+**4. Deploy**
+
+```sh
+npm run deploy
+```
+
+**5. Check it's live**
+
+```sh
+curl -s https://check.thecolab.dev/api/config
+# {"mode":"production","previewSites":[],"rulesVersion":"2026-12-28.1","screenshots":false,"alerts":null}
+curl -sI https://check.thecolab.dev/ | grep -i content-security-policy   # should include: img-src 'self' blob:
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://check.thecolab.dev/api/alerts/signup   # 404, because alerts are off
+```
+
+Before this release, `rulesVersion` was `2026-12-22.4`. Then, in a browser, on a phone as well:
+
+- Watch the example, then check a site you own. The scan should take about 15 to 18 seconds, and show the site's logo or icon.
+- The numbers at the top should match the list under them, and "Stuck? Ask the Colab" should open the contact page.
+- There should be no "Get alerts" section.
+- In the dashboard, the Worker should have two timers: `17 */6 * * *` and `41 * * * *`. The second does nothing while alerts have never been set up.
+
+**To go back**
+
+```sh
+npx wrangler rollback VERSION-ID --env production
+```
+
+That puts the old code, pages and bindings back straight away. You can also do it from the Worker's deployments page in the dashboard. Cloudflare keeps [the last 100 versions](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) for this. It doesn't change what's stored in `FEEDS`, which is fine, because both versions read the same data. Cloudflare doesn't say whether timers go back too. If the hourly one stays, the old version just refreshes its notices more often. You can remove it in the dashboard. Check that `rulesVersion` is `2026-12-22.4` again.
 
 ## Extra 1: a picture of the homepage
 

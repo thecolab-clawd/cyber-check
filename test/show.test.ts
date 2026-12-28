@@ -119,6 +119,16 @@ describe("the site's own pictures", () => {
     const time = async (shots: Shots) => { const r = run({ scene: stage().scene }); r.feed.shots = shots; send(r.feed); await vi.advanceTimersByTimeAsync(30_000); return r.state.ms!; };
     expect(await time(both) - await time({})).toBeLessThan(2000);
   });
+  it("swap a late logo for the icon without acting it out again", async () => {
+    const s = stage(), r = run({ scene: s.scene });
+    r.feed.shots = { icon: shot("icon") };
+    send(r.feed);
+    await vi.advanceTimersByTimeAsync(3000);
+    r.feed.shots = { icon: shot("icon"), ...both };
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(hung(s.called)).toEqual(["front", "logo", "logo", "front", "board"]);
+    expect(r.state.ms).toBeLessThan(18_500);
+  });
   it("never hold anything up when they don't come", async () => {
     const s = stage(), r = run({ scene: s.scene });
     send(r.feed);
