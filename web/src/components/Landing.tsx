@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { Station } from "../scene.ts";
 import { Button, cn } from "./ui.tsx";
 
-export interface Config { mode: string; previewSites: string[] }
+export interface Config { mode: string; previewSites: string[]; screenshots?: boolean; alerts?: { version: string } | null }
 
 /** "How it works" is part of the landing page, so it only appears there. */
 export function Header({ home }: { home: boolean }) {
@@ -60,7 +60,7 @@ export function CheckForm({ address, setAddress, allowed, setAllowed, onStart, o
       {onExample && (
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
           <Button type="button" kind="quiet" onClick={onExample}><Play aria-hidden className="size-4 fill-current" />Watch an example</Button>
-          <p className="text-[.95rem] text-muted">Free. No sign-up. Nothing saved.</p>
+          <p className="text-[.95rem] text-muted">Free. No sign-up. A check saves nothing.</p>
         </div>
       )}
       {config?.mode === "preview" && (
@@ -125,8 +125,8 @@ export const Story = ({ onSeen }: { onSeen: (s: Station) => void }) => (
   </section>
 );
 
-export function WeNever() {
-  const never = ["Try passwords", "Scan for open ports", "Hunt for hidden pages", "Test for holes", "Tell anyone else what we found", "Save the address you checked"];
+export function WeNever({ alerts }: { alerts: boolean }) {
+  const never = ["Try passwords", "Scan for open ports", "Hunt for hidden pages", "Test for holes", "Tell anyone else what we found", alerts ? "Save an address, unless you ask for alerts" : "Save the address you checked"];
   return (
     <section className="screen relative z-10 bg-cream py-14 sm:py-24" aria-labelledby="never-title">
       <div className="shell">
@@ -134,7 +134,7 @@ export function WeNever() {
           <div className="grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-20">
             <div>
               <h2 id="never-title" className="text-4xl text-cream sm:text-6xl">We look. We never touch.</h2>
-              <p className="mt-6 max-w-md text-lg">Everything here is public: settings your domain publishes, and a few ordinary visits to your homepage. Fixed rules decide each result, not AI.</p>
+              <p className="mt-6 max-w-md text-lg">Everything here is public: settings your domain publishes, and a few ordinary visits to your homepage and the pictures on it. Fixed rules decide each result, not AI.</p>
               <p className="mt-4 max-w-md text-lg">That has a limit. A clean result doesn't prove you're secure. It means these settings look right.</p>
             </div>
             <div>

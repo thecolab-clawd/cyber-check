@@ -15,17 +15,32 @@
 </header>
 <main class="shell max-w-3xl py-14 sm:py-20 [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:text-2xl [&_li]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-blue [&_a]:underline [&_a]:underline-offset-4">
   <h1 class="text-5xl sm:text-7xl">Privacy</h1>
-  <p class="mt-6 text-xl text-ink">We don't ask who you are, and we don't keep the addresses you check.</p>
+  <p class="mt-6 text-xl text-ink">Running a check doesn't tell us who you are, and we don't keep the address you check or the result. We only save something if you sign up for alerts.</p>
+  <p class="mt-4 rounded-2xl bg-pale px-5 py-4 text-ink" id="switches">Pictures of homepages and email alerts can each be switched on or off for the whole site. The parts of this page about them only apply while they're on. If alerts are switched off after you sign up, we stop checking and you can still use your link to delete your details.</p>
   <h2>What happens when you run a check</h2>
   <ul>
-    <li>Your browser sends us the website address you typed. We use it to run the check and send back the result. We don't save either one.</li>
+    <li>Your browser sends us the website address you typed. We use it to run the check and send back the result. The check doesn't save either one.</li>
     <li>We look up public settings through Cloudflare's public DNS service, so Cloudflare sees the name but not who asked. It says it deletes its detailed logs within 25 hours. It may keep a combined list of names looked up, and shares some lookup data with APNIC, the internet registry for our region.</li>
-    <li>We visit the website's homepage the way a browser would and read up to the first 512 KB of it. Our rules look for signs of the software it runs on, cookies and insecure links. The page is then thrown away. We don't save it, show it to anyone or look for people's details in it.</li>
+    <li>We visit the website's homepage the way a browser would and read up to the first 512 KB of it. Our rules look for signs of the software it runs on, cookies and insecure links. The page is then thrown away. We don't save it or look for people's details in it.</li>
+    <li>So you can see we have the right site, we show you the page's title, its logo and its icon. If the page points to a picture for sharing, we may show that too. We fetch those pictures from wherever the page keeps them, pass them to your browser and don't keep a copy.</li>
+    <li><strong>When pictures of homepages are on,</strong> Cloudflare's browser service opens the homepage once and takes a picture of the top of it. That runs the page's own scripts, as any visitor's browser would, so the site and the companies it loads files from may record a visit. We block common tracking and advert services. The visit comes from Cloudflare, not from you, and doesn't click anything. Only you see the picture. We don't keep it, and ask Cloudflare not to either.</li>
     <li>The website's owner may see that visit in their logs, labelled as this checker. We don't tell them who asked.</li>
     <li>Your internet address (IP address) and the domain are used for about a minute to stop people running too many checks. We don't log them. The temporary test preview holds them in memory until it's switched off.</li>
   </ul>
   <h2>Security alerts and version numbers</h2>
   <p>We collect these from public sources on a timer, separately from any check. The address you check is never sent to those sources. If you open one of their links, you're visiting their website.</p>
+  <h2 id="alerts">If you sign up for alerts</h2>
+  <p><strong>This only applies while alerts are on, and only if you fill in the sign-up form.</strong> We don't check anything until you confirm by email. It's your choice, and the check works the same without it.</p>
+  <ul>
+    <li><strong>Why:</strong> to check your domain about once a week and email you if something new needs a look. We don't use your details for anything else, such as marketing.</li>
+    <li><strong>What we save:</strong> your email address, the website address and its domain, when you agreed and to which wording, how you showed the domain is yours, dates such as our last look, which checks last passed or needed fixing, and links to notices we've already counted. This is encrypted, and the key is kept apart from the database.</li>
+    <li><strong>How long:</strong> until you stop. If you don't confirm within 24 hours, we delete the request in our next hourly clean-up. If you need to add a DNS record, you have 7 days. Every six months we ask if you still want alerts, and delete everything if we don't hear back in 30 days. If our emails to you keep failing, we delete your details after about a week. If we switch alerts off for more than about two months, we delete everyone's.</li>
+    <li><strong>Stopping:</strong> use the link in any alert email, or your email app's unsubscribe button. We delete your details straight away. Cloudflare's database backups can still hold the encrypted copy for up to 30 days.</li>
+    <li><strong>Showing it's yours:</strong> we email a link to an address at the domain, or look for a DNS record you add. This stops people watching someone else's domain.</li>
+    <li><strong>Limits:</strong> to stop people flooding an inbox, we count sign-up emails for up to two days using scrambled fingerprints of the email address, its domain and your internet address. If you ask us to block your address, we keep only that fingerprint.</li>
+    <li><strong>Who handles it:</strong> Cloudflare stores the data and sends the emails for us, possibly outside New Zealand. It keeps its own delivery records, and may keep a copy of each email for about seven days. The emails name your domain and the areas to look at, not the details.</li>
+    <li><strong>See or correct it:</strong> the "See your alerts" link in our emails shows, once alerts are on, your address, the site, when you agreed and other key dates. Ask us for the rest, such as the last check results. To change your address, stop and sign up again. For anything else, <a href="https://thecolab.ai/contact">contact us</a>.</li>
+  </ul>
   <h2>The ten questions</h2>
   <p>Your answers stay in your browser. They aren't sent to us or saved.</p>
   <h2>Reports you copy, print or save</h2>

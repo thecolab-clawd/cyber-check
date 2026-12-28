@@ -2,7 +2,7 @@ import { Client, type FetchLike } from "../src/net/client.ts";
 import type { Mode } from "../src/config.ts";
 
 type Dns = Record<string, string[] | "nxdomain" | "servfail" | "badsig" | "timeout" | "refused">;
-type Site = { status?: number; headers?: Record<string, string>; fail?: boolean; body?: string };
+type Site = { status?: number; headers?: Record<string, string>; fail?: boolean; body?: string | Uint8Array };
 
 /** A pretend internet. Any name not listed has no records. */
 export function world(dns: Dns, sites: Record<string, Site> = {}, opts: { ad?: boolean } = {}) {
@@ -26,7 +26,7 @@ export function world(dns: Dns, sites: Record<string, Site> = {}, opts: { ad?: b
     visited.push(url);
     const s = sites[url];
     if (!s || s.fail) throw new Error("connection failed");
-    return new Response(s.body ?? null, { status: s.status ?? 200, headers: s.headers ?? {} });
+    return new Response((s.body ?? null) as BodyInit | null, { status: s.status ?? 200, headers: s.headers ?? {} });
   };
   return { fetcher, visited, looked, client: (mode: Mode = "production") => new Client(mode, fetcher) };
 }

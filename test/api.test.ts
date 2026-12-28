@@ -68,20 +68,21 @@ describe("api", () => {
     vi.useFakeTimers();
     try {
       const stuck = () => new Promise<Response>(() => {});
-      await vi.advanceTimersByTimeAsync(LIMITS.totalMs + 6000);
+      await vi.advanceTimersByTimeAsync(LIMITS.totalMs + LIMITS.screenMs + 6000);
       for (let i = 0; i < LIMITS.checksAtOnce; i++) void handle(post(good), env, stuck);
       await vi.advanceTimersByTimeAsync(10);
       expect((await handle(post(good), env, world({}).fetcher)).status).toBe(429);
-      vi.setSystemTime(Date.now() + LIMITS.totalMs + 6000);
+      vi.setSystemTime(Date.now() + LIMITS.totalMs + LIMITS.screenMs + 6000);
       expect((await handle(post(good), env, world({}).fetcher)).status).toBe(200);
     } finally {
       vi.useRealTimers();
     }
   });
-  it("sends the plan first, then real requests and results, and the report last", async () => {
+  it("sends the plan first, then real requests and results, then the report, with only pictures after it", async () => {
     const all = await events(await handle(post(good), env, world({ "good.nz A": ["93.184.216.34"] }, { "https://good.nz/": { headers: { "content-type": "text/html" }, body: "<p>x" } }).fetcher));
     expect(all.findIndex((e) => e.t === "plan")).toBeLessThan(all.findIndex((e) => e.t === "result"));
-    expect(all.at(-1).t).toBe("done");
+    const after = all.slice(all.findIndex((e) => e.t === "done") + 1);
+    expect(after.every((e) => e.t === "picture" || e.kind === "picture" || e.kind === "dns")).toBe(true);
     const sent = all.filter((e) => e.t === "result").map((e) => e.result.id);
     expect(new Set(sent).size).toBe(17);
     expect(sent.length).toBe(17);
@@ -89,10 +90,11 @@ describe("api", () => {
     const ended = all.filter((e) => e.t === "request" && e.state !== "start").map((e) => e.n);
     expect([...ended].sort()).toEqual([...started].sort());
   });
-  it("never sends page text back", async () => {
+  it("sends nothing from the page except its title", async () => {
     const secret = "Jane Citizen 021 555 0199";
-    const text = await (await handle(post(good), env, world({ "good.nz A": ["93.184.216.34"] }, { "https://good.nz/": { headers: { "content-type": "text/html" }, body: `<title>${secret}</title><p>${secret}` } }).fetcher)).text();
+    const text = await (await handle(post(good), env, world({ "good.nz A": ["93.184.216.34"] }, { "https://good.nz/": { headers: { "content-type": "text/html" }, body: `<title>Good Trust</title><p>${secret}</p><img alt="${secret}" src="/a.png">` } }).fetcher)).text();
     expect(text).not.toContain("Jane");
+    expect(text).toContain("Good Trust");
   });
   it("only accepts POST", async () => expect((await handle(new Request("https://check.nz/api/check"), env)).status).toBe(405));
   it("is a preview when the mode is missing", async () => {

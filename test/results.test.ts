@@ -22,7 +22,7 @@ const some = (ids: Partial<Record<string, Kind>>): Report => {
   const r = mix("pass");
   return { ...r, results: r.results.map((x) => { const k = ids[x.id]; return k ? { ...x, status: (FIX.includes(k) ? "fix" : k) as Result["status"], priority: FIX.includes(k) ? k as Result["priority"] : null } : x; }) };
 };
-const page = (r: Report) => renderToStaticMarkup(createElement(Results, { report: r, example: false, took: 300, reduced: false, scene: { current: null }, preview: null, onAgain() {}, onHeroSeen() {} }));
+const page = (r: Report) => renderToStaticMarkup(createElement(Results, { report: r, example: false, took: 300, site: null, shots: {}, alerts: null, reduced: false, scene: { current: null }, preview: null, onAgain() {}, onHeroSeen() {} }));
 const print = (r: Report) => renderToStaticMarkup(createElement(PrintReport, { report: r, example: false }));
 const words = (html: string) => html.replace(/<[^>]+>/g, "\n");
 const items = (html: string) => (html.match(/<li[ >]/g) ?? []).length;

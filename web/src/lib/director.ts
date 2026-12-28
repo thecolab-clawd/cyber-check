@@ -43,6 +43,18 @@ export function layersFrom(s: SoftwareReport): Layer[] {
     .map((i) => ({ name: i.name, detail: i.version ?? (i.managed ? "provider updates it" : "version hidden"), tone: STATE[i.state].tone === "act" ? "act" : i.state === "current" ? "ok" : "plain", old: i.state === "unsupported" }));
 }
 
+/** Pictures that have arrived but aren't in the scene yet. */
+function waiting(feed: Feed) {
+  const { logo, icon, screen, cover } = feed.shots, sign = logo ?? icon, page = screen ?? cover;
+  return { sign: sign === feed.up.logo ? undefined : sign, page: page === feed.up.page ? undefined : page };
+}
+/** Puts up whatever is waiting without moving the camera. Also used on the results, for pictures that arrive late. */
+export function hang(feed: Feed, d: Diorama): void {
+  const { sign, page } = waiting(feed);
+  if (sign) { feed.up.logo = sign; void d.logo(sign.canvas, sign.back); }
+  if (page) { feed.up.page = page; void d.board(page.canvas); }
+}
+
 export interface Direct { feed: Feed; scene: () => Diorama | null; show: (s: Partial<Shown>) => void; skipped: () => boolean; reduced: boolean; signal: AbortSignal }
 
 /** The scene's moves run in half their normal time here. The walk-through on the landing page keeps its own speed. */
@@ -53,7 +65,7 @@ const WAITING = "Still waiting for an answer. This one is taking a while.";
 
 /**
  * Walks through the real results in a fixed order, waiting for each one to arrive. Rejects if the check fails.
- * A quick check takes about 15 seconds. Each beat has a set length, so the total doesn't depend on the device.
+ * A quick check takes about 15 seconds, plus up to 2 for the site's own pictures. Each beat has a set length, so the total doesn't depend on the device.
  * Skipping leaves nothing out: the scene still ends up showing every result, just without the wait.
  */
 export async function direct({ feed, scene, show, skipped, reduced, signal }: Direct): Promise<void> {
@@ -75,6 +87,23 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
     try { return await p; } finally { clearTimeout(t); if (late) show({ caption: line }); }
   };
 
+  /** Puts up the site's own front page and logo once they've arrived. Whatever hasn't is left for the next stop. */
+  const dress = async () => {
+    const { sign, page } = waiting(feed);
+    if (!scene() || (!sign && !page)) return;
+    show({ current: null });
+    if (page) {
+      say(page.kind === "screen" ? "Here's the page our browser saw" : "Here's the picture this page asks others to share");
+      feed.up.page = page;
+      await beat(1000, (d) => Promise.all([d.front("page"), d.board(page.canvas)]));
+    }
+    if (sign) {
+      say(sign.kind === "icon" ? "The site's icon goes up over the door" : sign.sure ? "The site's logo goes up over the door" : "This looks like the site's logo, so up it goes");
+      feed.up.logo = sign;
+      await beat(800, (d) => Promise.all([d.front("logo"), d.logo(sign.canvas, sign.back)]));
+    }
+  };
+
   const revealed = new Map<CheckId, Result>();
   const plan = await arrive(feed.plan.promise);
   stop();
@@ -83,6 +112,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   for (const { area, caption } of STOPS) {
     const checks = plan.checks.filter((c) => c.area === area && c.runs && c.id !== "software");
     if (!checks.length) continue; // not running, so not acted out
+    await dress();
     show({ station: area as Station, current: checks[0]!.id });
     say(caption);
     await beat(550, (d) => d.go(area as Station));
@@ -119,6 +149,7 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
     stop();
   }
 
+  await dress();
   if (plan.softwareRuns) {
     show({ station: "software" });
     say("Software: what is it built on?");
@@ -144,6 +175,8 @@ export async function direct({ feed, scene, show, skipped, reduced, signal }: Di
   await beat(550, (d) => Promise.all([lower(d), n && d.go("news")]));
   if (n) await beat(700, (d) => d.pin(n));
 
+  const last = scene();
+  if (last) hang(feed, last);
   const report = await arrive(feed.done.promise), first = topFixes(report)[0];
   // The lamps only come on when there was something good to say and nothing we had to leave open.
   const clear = report.results.some((r) => r.status === "pass") && report.results.every((r) => r.status === "pass");

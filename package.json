@@ -1,12 +1,13 @@
 {
   "name": "cyber-check",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A free, passive cyber check for New Zealand charities and small businesses.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "npm run build:web && sh scripts/dev.sh",
+    "dev:all": "npm run build:web && EVERYTHING=yes sh scripts/dev.sh",
     "dev:web": "vite",
     "example": "node scripts/make-example.ts",
     "build:web": "npm run example && vite build",
