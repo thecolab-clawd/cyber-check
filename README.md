@@ -34,7 +34,7 @@ If you think you've been hacked, contact [NCSC NZ](https://www.ncsc.govt.nz/).
 
 ## Run it
 
-Needs Node 22.18 or later.
+Needs Node 22.19 or later.
 
 ```sh
 npm install

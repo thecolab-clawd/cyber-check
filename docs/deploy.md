@@ -33,40 +33,48 @@ Consider adding Cloudflare Turnstile if bots find it. Watch the abuse address fo
 
 This release adds the matching numbers, the shorter scan, and the site's own title, logo and icon. **Leave `SCREENSHOTS` and `ALERTS` set to `"off"`.** Each has its own setup below, and alerts need sign-off from people first.
 
-You need Node 22.18 or later, and a Cloudflare login for the account that already runs the live site. A token made from Cloudflare's "Edit Cloudflare Workers" template should do. It has to cover the `thecolab.dev` zone if the config sets a route there.
+You need Node 22.19 or later, and access to the Cloudflare account that already runs the live site. A person can use `npx wrangler login`. An agent needs `CLOUDFLARE_API_TOKEN` (Cloudflare's "Edit Cloudflare Workers" template should do) and `CLOUDFLARE_ACCOUNT_ID`, set in its environment and never written to a file. If the config sets a route or custom domain, the token has to cover the `thecolab.dev` zone.
+
+**Without a terminal, Wrangler doesn't stop to ask.** It answers yes for you, creates a missing KV store, and can move a custom domain from one Worker to another. So step 2 has to pass before you deploy.
 
 **1. Get the code and test it**
 
+Use a fresh clone, so you don't lose changes in the copy used for the last deploy.
+
 ```sh
-git checkout main && git pull   # after the pull request is merged
+git clone https://github.com/thecolab-clawd/cyber-check.git && cd cyber-check
+grep RULES_VERSION src/config.ts   # must say 2026-12-28.1. If not, the pull request isn't merged yet, so stop
 npm ci
 npm test && npm run typecheck
-npm run build                   # a dry run. Nothing is uploaded
 ```
 
-The list of bindings should show `FEEDS`, `LIMIT_CLIENT`, `LIMIT_TARGET`, `MODE ("production")`, `SCREENSHOTS ("off")` and `ALERTS ("off")`, and no browser, database or email binding.
-
-**2. Compare the settings before you overwrite them**
-
-The repo has no `routes` and no ID for `FEEDS`, so whoever deployed last may have had their own changes to `wrangler.jsonc`, or set things in the dashboard. Deploying [replaces dashboard routes and variables](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth) with what's in the file.
-
-- Find the copy that was used for the live site and run `git diff wrangler.jsonc` in it. Carry over `name`, `routes`, `workers_dev`, any KV `id` and any changed rate limit `namespace_id`. Keep the new `vars` and `triggers` from this version.
-- If that copy is gone, look in the dashboard at the Worker behind `check.thecolab.dev`: its name, domains and routes, and bindings.
-- **The Worker's name must match.** `env.production` calls it `cyber-check`. A different name would make a second Worker with an empty `FEEDS`.
-- With the same name and no ID, Wrangler 4.176.2 keeps using the store that's already connected. If it offers to create a new one, stop and check the name.
-- If Wrangler warns that the dashboard settings differ, read the list before you say yes.
-
-**3. Write down the version to go back to**
+**2. Confirm you have the right Worker, and write down the way back**
 
 ```sh
 npx wrangler deployments status --env production
 ```
 
+This must list a deployment of the Worker called `cyber-check`. **If it fails or finds nothing, stop.** You have the wrong account, or the live Worker has another name. In the dashboard, check that this Worker is the one behind `check.thecolab.dev`. Write down the version ID. It's what you go back to.
+
+**3. Match the live settings**
+
+The repo has no `routes`, no `workers_dev` setting and no ID for `FEEDS`, so whoever deployed last may have had their own changes. Compare `wrangler.jsonc` with the copy they used, or with the Worker's settings in the dashboard. Then set these in `env.production`:
+
+- **`name`:** the live Worker's name, if it isn't `cyber-check`. Then repeat step 2.
+- **`FEEDS`:** add the live store's ID: `"kv_namespaces": [{ "binding": "FEEDS", "id": "THE-LIVE-ID" }]`. The ID isn't a secret. Without one, Wrangler 4.176.2 normally keeps the connected store, but makes a new one if it can't read the live settings.
+- **`routes`:** if the last deploy's copy had them, carry them over. If the address was set up in the dashboard, leave them out, and Wrangler leaves it alone.
+- **`workers_dev`:** set `true` or `false` to match the dashboard. With no `routes` and no setting, Wrangler switches the public `workers.dev` address on.
+- **`ratelimits`:** carry over any changed `namespace_id`.
+
+Keep the `vars` and `triggers` from this version. Then run `npm run build`, which is a dry run and uploads nothing. It should list `FEEDS`, `LIMIT_CLIENT`, `LIMIT_TARGET`, `MODE ("production")`, `SCREENSHOTS ("off")`, `ALERTS ("off")`, `ALERTS_ORIGIN` and `ALERTS_FROM`, and no browser, database or email.
+
 **4. Deploy**
 
 ```sh
-npm run deploy
+npm run deploy -- --strict
 ```
+
+With `--strict` and no terminal, Wrangler stops if someone's dashboard changes would be overwritten. If that happens, add those changes to `wrangler.jsonc` and try again. Don't drop `--strict` to get past it.
 
 **5. Check it's live**
 
@@ -74,10 +82,10 @@ npm run deploy
 curl -s https://check.thecolab.dev/api/config
 # {"mode":"production","previewSites":[],"rulesVersion":"2026-12-28.1","screenshots":false,"alerts":null}
 curl -sI https://check.thecolab.dev/ | grep -i content-security-policy   # should include: img-src 'self' blob:
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://check.thecolab.dev/api/alerts/signup   # 404, because alerts are off
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://check.thecolab.dev/api/alerts/signup   # 404, because alerts are off. It was 404 before as well
 ```
 
-Before this release, `rulesVersion` was `2026-12-22.4`. Then, in a browser, on a phone as well:
+`rulesVersion` is the proof. Before this release it was `2026-12-22.4`. Then, in a browser, on a phone as well:
 
 - Watch the example, then check a site you own. The scan should take about 15 to 18 seconds, and show the site's logo or icon.
 - The numbers at the top should match the list under them, and "Stuck? Ask the Colab" should open the contact page.
@@ -90,7 +98,7 @@ Before this release, `rulesVersion` was `2026-12-22.4`. Then, in a browser, on a
 npx wrangler rollback VERSION-ID --env production
 ```
 
-That puts the old code, pages and bindings back straight away. You can also do it from the Worker's deployments page in the dashboard. Cloudflare keeps [the last 100 versions](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) for this. It doesn't change what's stored in `FEEDS`, which is fine, because both versions read the same data. Cloudflare doesn't say whether timers go back too. If the hourly one stays, the old version just refreshes its notices more often. You can remove it in the dashboard. Check that `rulesVersion` is `2026-12-22.4` again.
+That puts the old code, pages and bindings back straight away. You can also do it from the Worker's deployments page in the dashboard. Cloudflare keeps [the last 100 versions](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) for this. It doesn't change what's stored in `FEEDS`, which is fine, because both versions read the same data. Expect the new hourly timer, routes and the `workers.dev` setting to stay as they are, because Wrangler's rollback doesn't touch them. With the hourly timer, the old version just refreshes its notices more often. You can remove `41 * * * *` in the dashboard. Check that `rulesVersion` is `2026-12-22.4` again.
 
 ## Extra 1: a picture of the homepage
 
