@@ -33,9 +33,9 @@ Consider adding Cloudflare Turnstile if bots find it. Watch the abuse address fo
 
 This release adds the matching numbers, the shorter scan, and the site's own title, logo and icon. **Leave `SCREENSHOTS` and `ALERTS` set to `"off"`.** Each has its own setup below, and alerts need sign-off from people first.
 
-You need Node 22.19 or later, and access to the Cloudflare account that already runs the live site. A person can use `npx wrangler login`. An agent needs `CLOUDFLARE_API_TOKEN` (Cloudflare's "Edit Cloudflare Workers" template should do) and `CLOUDFLARE_ACCOUNT_ID`, set in its environment and never written to a file. If the config sets a route or custom domain, the token has to cover the `thecolab.dev` zone.
+You need Node 24, or 22.19 or later in the 22 line, and access to the Cloudflare account that already runs the live site. A person can use `npx wrangler login`. An agent needs `CLOUDFLARE_API_TOKEN` (Cloudflare's "Edit Cloudflare Workers" template should do) and `CLOUDFLARE_ACCOUNT_ID`, set in its environment and never written to a file. If the config sets a route or custom domain, the token has to cover the `thecolab.dev` zone.
 
-**Without a terminal, Wrangler doesn't stop to ask.** It answers yes for you, creates a missing KV store, and can move a custom domain from one Worker to another. So step 2 has to pass before you deploy.
+**Without a terminal, Wrangler doesn't stop to ask.** It answers yes for you, creates a missing KV store, and can move a custom domain from one Worker to another. So steps 2 and 3 both have to pass before you deploy. **If you can't confirm something in them, stop and ask the person who runs the account.** Don't guess.
 
 **1. Get the code and test it**
 
@@ -54,7 +54,16 @@ npm test && npm run typecheck
 npx wrangler deployments status --env production
 ```
 
-This must list a deployment of the Worker called `cyber-check`. **If it fails or finds nothing, stop.** You have the wrong account, or the live Worker has another name. In the dashboard, check that this Worker is the one behind `check.thecolab.dev`. Write down the version ID. It's what you go back to.
+This must show a deployment. **If it fails or finds nothing, stop.** You have the wrong account, or the live Worker has another name. Write down the version ID. It's what you go back to.
+
+Then check which Worker is behind the live address, in the dashboard or with these. They only read:
+
+```sh
+cfget() { curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/$1"; }
+cfget 'domains?hostname=check.thecolab.dev'   # "service" is the Worker's name. Empty means it uses a route instead, so look in the dashboard
+cfget scripts/cyber-check/subdomain           # "enabled" is workers_dev, "previews_enabled" is preview_urls
+npx wrangler versions view VERSION-ID --env production   # the live bindings, including the FEEDS ID
+```
 
 **3. Match the live settings**
 
@@ -64,6 +73,7 @@ The repo has no `routes`, no `workers_dev` setting and no ID for `FEEDS`, so who
 - **`FEEDS`:** add the live store's ID: `"kv_namespaces": [{ "binding": "FEEDS", "id": "THE-LIVE-ID" }]`. The ID isn't a secret. Without one, Wrangler 4.176.2 normally keeps the connected store, but makes a new one if it can't read the live settings.
 - **`routes`:** if the last deploy's copy had them, carry them over. If the address was set up in the dashboard, leave them out, and Wrangler leaves it alone.
 - **`workers_dev`:** set `true` or `false` to match the dashboard. With no `routes` and no setting, Wrangler switches the public `workers.dev` address on.
+- **`preview_urls`:** set `true` or `false` to match as well.
 - **`ratelimits`:** carry over any changed `namespace_id`.
 
 Keep the `vars` and `triggers` from this version. Then run `npm run build`, which is a dry run and uploads nothing. It should list `FEEDS`, `LIMIT_CLIENT`, `LIMIT_TARGET`, `MODE ("production")`, `SCREENSHOTS ("off")`, `ALERTS ("off")`, `ALERTS_ORIGIN` and `ALERTS_FROM`, and no browser, database or email.
@@ -74,7 +84,10 @@ Keep the `vars` and `triggers` from this version. Then run `npm run build`, whic
 npm run deploy -- --strict
 ```
 
-With `--strict` and no terminal, Wrangler stops if someone's dashboard changes would be overwritten. If that happens, add those changes to `wrangler.jsonc` and try again. Don't drop `--strict` to get past it.
+`--strict` is a partial safety net. Without a terminal, it stops if the last change was made in the dashboard and would be overwritten. It doesn't notice other differences, or a custom domain that belongs to another Worker, which is why step 3 matters.
+
+- **If it stops over dashboard changes,** add them to `wrangler.jsonc` and try again. If it stops for another reason, ask the person who runs the account. Don't drop `--strict` to get past it.
+- **If it fails with any other error, the new code may already be live.** Wrangler uploads the code first and the domains and timers after. Do step 5 and run `npx wrangler deployments status --env production` before you retry or go back.
 
 **5. Check it's live**
 
