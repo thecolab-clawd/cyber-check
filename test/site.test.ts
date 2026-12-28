@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../src/config.ts";
 import { handle, type Env } from "../src/index.ts";
+import { Client } from "../src/net/client.ts";
 import { readIdentity } from "../src/site/identity.ts";
 import { plainSvg, readPicture } from "../src/site/image.ts";
 import { allowedHosts, allowPattern, takeScreen, type ScreenOptions } from "../src/site/screen.ts";
@@ -97,6 +98,17 @@ describe("what a homepage calls itself", () => {
     expect(read(`<script type="application/ld+json">${"[".repeat(20000)}</script>`).logos).toEqual([]);
     expect(read('<base href="https://["><link rel=icon href="//[">').icons).toEqual([]);
   });
+  it("ignores a very long base address", () => {
+    const base = (n: number) => `https://cdn.nz/${"a".repeat(n - 16)}/`;
+    expect(read(`<base href="${base(1024)}"><link rel="icon" href="f.ico">`).icons).toEqual([`${base(1024)}f.ico`]);
+    expect(read(`<base href="${base(1025)}"><link rel="icon" href="f.ico">`).icons).toEqual(["https://trust.nz/f.ico"]);
+  });
+  it("stops keeping icon links after 40", () => {
+    const small = (n: number) => Array.from({ length: n }, (_, i) => `<link rel="icon" href="/${i}.png">`).join("");
+    const best = '<link rel="icon" sizes="192x192" href="/best.png">';
+    expect(read(small(39) + best).icons[0]).toBe("https://trust.nz/best.png");
+    expect(read(small(40) + best).icons).toEqual(["https://trust.nz/0.png", "https://trust.nz/1.png"]);
+  });
 });
 
 describe("fetching pictures", () => {
@@ -107,6 +119,12 @@ describe("fetching pictures", () => {
     "https://inside.nz/i.png", "https://meta.nz/i.png", "https://127.0.0.1/i.png", "https://169.254.169.254/latest", "https://[::1]/", "https://localhost/i.png",
     "http://cdn.nz/i.png", "https://cdn.nz:8443/i.png", "https://user:pass@cdn.nz/i.png", "file:///etc/passwd", "https://nowhere.nz/i.png",
   ])("never opens %s", async (url) => { const { p, w } = await get(url); expect(p).toBeNull(); expect(w.visited).toEqual([]); });
+  it("asks Cloudflare not to keep a copy, on every hop", async () => {
+    const w = world(dns, { "https://cdn.nz/a": { status: 302, headers: { location: "/b" } }, "https://cdn.nz/b": { body: png() } }), asked: unknown[] = [];
+    const client = new Client("production", (url, init) => { if (url.startsWith("https://cdn.nz/")) asked.push(init?.cache); return w.fetcher(url, init); });
+    expect((await client.picture("https://cdn.nz/a"))?.type).toBe("image/png");
+    expect(asked).toEqual(["no-store", "no-store"]);
+  });
   it("checks every redirect again and gives up after two", async () => {
     const hop = (location: string) => ({ status: 302, headers: { location } });
     const bad = await get("https://cdn.nz/a", { "https://cdn.nz/a": hop("https://inside.nz/x") });

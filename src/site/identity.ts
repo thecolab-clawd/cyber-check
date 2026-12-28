@@ -48,6 +48,9 @@ function namedLogo(json: string): string | null {
 const LOGO = /(?:^|[^a-z])(?:site|custom|brand|header|navbar|main)?[-_ ]?logo(?:[^a-z]|$)/i;
 const NOT_THEIRS = /partner|sponsor|client|footer|funder|member|payment|award|accredit|supporter|badge|visa|facebook|instagram/i;
 
+/** Every address is kept until the page is read, so a page of icon links can't use up our memory. */
+const MAX_ICONS = 40;
+
 export function readIdentity(pageUrl: string, html: string): Identity {
   const link = (raw: string | undefined): string | null => {
     if (!raw || raw.length > 2000) return null;
@@ -75,7 +78,7 @@ export function readIdentity(pageUrl: string, html: string): Identity {
     nextRaw = "";
     switch (t.name) {
       case "base":
-        if (!baseSeen && a.has("href")) { baseSeen = true; try { base = new URL(a.get("href")!, pageUrl).href; } catch { /* keep the page's own */ } }
+        if (!baseSeen && a.has("href")) { baseSeen = true; try { const b = new URL(a.get("href")!, pageUrl).href; if (b.length <= 1024) base = b; } catch { /* keep the page's own */ } }
         break;
       case "meta": {
         const key = (a.get("property") ?? a.get("name") ?? "").toLowerCase(), value = a.get("content");
@@ -86,7 +89,7 @@ export function readIdentity(pageUrl: string, html: string): Identity {
       case "link": {
         const rel = (a.get("rel") ?? "").toLowerCase().split(/\s+/), url = link(a.get("href"));
         if (!url) break;
-        if (rel.includes("icon") || rel.includes("apple-touch-icon") || rel.includes("apple-touch-icon-precomposed")) {
+        if (icons.length < MAX_ICONS && (rel.includes("icon") || rel.includes("apple-touch-icon") || rel.includes("apple-touch-icon-precomposed"))) {
           const size = Math.max(0, ...(a.get("sizes") ?? "").split(/\s+/).map((s) => parseInt(s, 10) || 0));
           const svg = /svg/i.test(a.get("type") ?? "") || /\.svg(\?|$)/i.test(url);
           // Big enough to stay sharp, small enough to load fast.

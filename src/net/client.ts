@@ -229,7 +229,7 @@ export class Client {
         url.hash = "";
         const href = url.href;
         const got = await this.limited("picture", `https://${url.hostname}/`, LIMITS.pictureTimeoutMs, async (signal) => {
-          const res = await this.fetcher(href, { method: "GET", headers: { "user-agent": USER_AGENT, accept: "image/*" }, redirect: "manual", signal });
+          const res = await this.fetcher(href, { method: "GET", headers: { "user-agent": USER_AGENT, accept: "image/*" }, redirect: "manual", cache: "no-store", signal });
           const bytes = res.status === 200 ? await readBytes(res, LIMITS.pictureBytes) : null;
           if (!bytes) await res.body?.cancel().catch(() => {});
           return { status: res.status, location: res.headers.get("location"), bytes };
