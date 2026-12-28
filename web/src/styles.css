@@ -73,4 +73,5 @@
   .screen { display: none !important; }
   .print-only { display: block; }
   .print-only article { break-inside: avoid; }
+  .print-only h2 { break-after: avoid; }
 }

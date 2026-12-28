@@ -9,7 +9,7 @@ import { FindingRow } from "./Finding.tsx";
 import { MailFlow } from "./MailFlow.tsx";
 import { NewsSection } from "./News.tsx";
 import { SoftwareSection } from "./Software.tsx";
-import { Button, Card, cn, Host } from "./ui.tsx";
+import { Button, Card, cn, Host, Out } from "./ui.tsx";
 
 const Section = ({ id, title, lead, children, tint }: { id: string; title: string; lead?: string; children: ReactNode; tint?: boolean }) => (
   <section id={id} aria-labelledby={`${id}-title`} className={cn("py-10 sm:py-16", tint && "bg-[#EDE9DF]")}>
@@ -22,9 +22,9 @@ const Section = ({ id, title, lead, children, tint }: { id: string; title: strin
 );
 
 function Tally({ report }: { report: Report }) {
-  const { fixes, passes, unsure, missing } = count(report);
+  const { fixes, nice, passes, unsure, missing } = count(report);
   const parts = [
-    { n: fixes.length, label: "to fix", bar: "bg-blue" }, { n: unsure.length, label: "couldn't confirm", bar: "bg-[#93A1AD]" }, { n: passes.length, label: "passed", bar: "bg-verified" },
+    { n: fixes.length, label: "to fix", bar: "bg-blue" }, { n: nice.length, label: "nice to have", bar: "bg-[#8CC4E0]" }, { n: unsure.length, label: "couldn't confirm", bar: "bg-[#93A1AD]" }, { n: passes.length, label: "passed", bar: "bg-verified" },
     ...(missing.length ? [{ n: missing.length, label: "not in this preview", bar: "bg-line" }] : []),
   ];
   return (
@@ -85,15 +85,16 @@ function Places({ scene, report }: { scene: RefObject<Diorama | null>; report: R
     const list = report.results.filter((r) => (s === "software" ? r.id === "software" : r.area === s && r.id !== "software"));
     if (s === "news") { const n = report.news.related.length; return n ? `${n} about your software` : "Recent notices"; }
     if (list.every((r) => r.status === "not_available")) return "Not checked";
-    const n = list.filter((r) => r.status === "fix").length, q = list.filter((r) => r.status === "unconfirmed").length;
+    const { fixes, nice } = count(report), n = fixes.filter((r) => list.includes(r)).length, extra = nice.filter((r) => list.includes(r)).length, q = list.filter((r) => r.status === "unconfirmed").length;
     if (s === "software") return n ? "Needs a look" : q ? "Couldn't confirm" : "Passed";
-    return n ? `${n} to fix` : q ? `${q} unconfirmed` : "All passed";
+    if (n || extra) return [n && `${n} to fix`, extra && `${extra} nice to have`].filter(Boolean).join("\n");
+    return q ? `${q} unconfirmed` : "All passed";
   };
   return (
     <ul ref={box} aria-label="Places in the picture" className="pointer-events-none fixed inset-0 hidden lg:block">
       {PLACES.map((p) => (
         <li key={p.s} data-s={p.s} className="absolute left-0 top-0">
-          <a href={`#${p.to}`} className="pointer-events-auto block whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-[.875rem] leading-tight shadow-lift transition-colors hover:bg-ink hover:text-white [&:hover>b]:text-white"><b className="block font-semibold text-ink">{p.name}</b>{says(p.s)}</a>
+          <a href={`#${p.to}`} className="pointer-events-auto block whitespace-pre rounded-xl bg-white px-3.5 py-2 text-[.875rem] leading-tight shadow-lift transition-colors hover:bg-ink hover:text-white [&:hover>b]:text-white"><b className="block font-semibold text-ink">{p.name}</b>{says(p.s)}</a>
         </li>
       ))}
     </ul>
@@ -150,8 +151,8 @@ export function Results({ report, example, took, reduced, scene, preview, onAgai
   const [open, setOpen] = useState<string[]>([]);
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const v = useMemo(() => verdict(report), [report]);
-  const { missing } = count(report);
-  const top = topFixes(report), ranks = top.map((t) => t.id as string), calm = onlySmall(report);
+  const { missing, todo } = count(report);
+  const top = topFixes(report), more = todo.slice(top.length), ranks = todo.map((t) => t.id as string), calm = onlySmall(report);
   const email = report.results.filter((r) => r.area === "email" && r.status !== "not_available");
   const ownEmail = email.some((r) => r.status !== "unconfirmed" );
 
@@ -209,6 +210,15 @@ export function Results({ report, example, took, reduced, scene, preview, onAgai
         {top.length > 0 && (
           <Section id="fix-first" title={calm ? "If you have time" : top.length === 1 ? "Where to start" : "Start here, in this order"}>
             <ol className={cn("grid gap-3 sm:gap-4", top.length === 3 ? (calm ? "lg:grid-cols-3" : "lg:grid-cols-[1.15fr_1fr]") : top.length === 2 ? "lg:grid-cols-2" : "max-w-2xl")}>{top.map((r, i) => <TopFix key={r.id} r={r} i={i} calm={calm} onOpen={() => jump(r.id)} />)}</ol>
+            {more.length > 0 && (
+              <div className="mt-6 sm:mt-8">
+                <h3 className="font-sans text-base font-semibold tracking-normal text-ink">Then {more.length} more</h3>
+                <ol start={top.length + 1} className="mt-2 grid list-decimal gap-x-10 pl-7 marker:font-semibold marker:text-muted lg:grid-cols-2">
+                  {more.map((r) => <li key={r.id} className="pl-1"><button onClick={() => jump(r.id)} className="inline-flex min-h-11 flex-wrap items-baseline gap-x-2 py-1.5 text-left"><span className="link">{r.title}</span> <span className="text-[.875rem] text-muted">{PRIORITY[r.priority ?? "medium"]}</span></button></li>)}
+                </ol>
+              </div>
+            )}
+            <p className="mt-6">Whoever runs your website or email can usually help with these. Stuck? <Out href="https://thecolab.ai/contact">Ask the Colab</Out></p>
           </Section>
         )}
 

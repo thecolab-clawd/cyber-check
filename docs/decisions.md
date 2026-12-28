@@ -5,7 +5,8 @@
 | React, Tailwind, Radix and Motion for the site | Replaced v1's plain pages at the owner's request. Radix gives keyboard and screen-reader behaviour we don't have to write |
 | three.js used directly, not React Three Fiber | The scan is a sequence of timed moves. Plain code is easier to skip, stop and test, and it's one less library |
 | The 3D scene loads after the form works | Slow phones and browsers without WebGL still get everything, with a still picture instead |
-| The scan waits for real results | It can only act out something the checker has reported. It's slowed down, and says so |
+| The scan waits for real results | It can only act out something the checker has reported. It's slowed down, and says so. If an answer takes more than 2.5 seconds, it says it's still waiting |
+| The scan lasts about 15 seconds after a quick check, and the example runs at the same pace | Long enough to follow, short enough that people stay for the answer. Moves are timed by the clock, not by frames, so a slow device draws fewer steps instead of taking longer. It's about half that when nothing moves |
 | The example is made by running the real rules | It can't drift away from what the checker does |
 | Three results only | "We don't know" is more useful than a guess |
 | Email and domain checks use the main domain, website checks use the exact address entered | Email settings live on the main domain |
@@ -19,6 +20,9 @@
 | No CVE numbers or severity scores beside a site's software | It would read as "this site has this hole", which we haven't tested |
 | Release data and notices are collected on a timer | The checked address never affects a request to anyone else |
 | MTA-STS and TLS-RPT are "nice to have" | Extras for organisations that already have the basics |
+| "To fix" and "nice to have" are always counted separately | Someone with only extras left shouldn't read that they have things to fix |
+| The report shows cards for the first three things to do, then links to all the others | Three is a manageable start, but the list has to match the numbers above it. DNSSEC comes last of the nice-to-haves, because its own advice says it can wait |
+| The to-do list ends with a small link to ask The Colab | People who get stuck need somewhere to go. It's plain text after the list, so it doesn't read as a sales pitch or a warning |
 | The top three puts unsupported software ahead of other fixes with the same rating | It gets worse with time, and the rest doesn't |
 | The kea flies to the place with the top fix. The lamps come on only if every check passed | A site with problems shouldn't get a celebration |
 | Passed checks and software with nothing to do are folded away | The report is a list of things to do. Everything is one tap away |

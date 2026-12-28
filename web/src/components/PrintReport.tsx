@@ -1,9 +1,9 @@
 import type { Report } from "../../../src/checks/run.ts";
-import { AREAS, onlySmall, CAUTION, CONFIDENCE, KIND, noticeLink, nzDate, nzTime, stateLabel, statusLabel, topFixes, verdict } from "../lib/copy.ts";
+import { AREAS, CAUTION, count, CONFIDENCE, KIND, noticeLink, nzDate, nzTime, stateLabel, statusLabel, verdict } from "../lib/copy.ts";
 
 /** Only appears on paper or in a saved PDF. Everything is written out in full. */
 export function PrintReport({ report: d, example }: { report: Report; example: boolean }) {
-  const v = verdict(d), first = topFixes(d);
+  const v = verdict(d), { fixes, nice } = count(d);
   return (
     <div className="print-only text-ink">
       <img src="/assets/logo-320.png" width="110" height="38" alt="The Colab" />
@@ -12,7 +12,10 @@ export function PrintReport({ report: d, example }: { report: Report; example: b
       <p className="mt-1">{v.title} {v.line}</p>
       <p className="text-sm">Checked {nzTime(d.checkedAt)}, New Zealand time. Rules version {d.rulesVersion}.</p>
       {!d.adviceReviewed && <p className="mt-2 text-sm">A security specialist hasn't reviewed the fix advice yet. Talk to whoever runs your website or email before changing anything.</p>}
-      {first.length > 1 && <section className="mt-5"><h2 className="text-xl">{onlySmall(d) ? "If you have time" : "Do these first"}</h2><ol className="mt-1 list-decimal pl-5">{first.map((r) => <li key={r.id}><strong>{r.title}.</strong> {r.advice?.seriousness}</li>)}</ol></section>}
+      {([["To fix, in this order", fixes, 1], ["Nice to have, if you have time", nice, fixes.length + 1]] as const).map(([title, list, start]) => list.length > 0 && (
+        <section key={title} className="mt-5"><h2 className="text-xl">{title}</h2><ol start={start} className="mt-1 list-decimal pl-7">{list.map((r) => <li key={r.id}><strong>{r.title}.</strong> {r.advice?.seriousness}</li>)}</ol></section>
+      ))}
+      {(fixes.length > 0 || nice.length > 0) && <p className="mt-3 text-sm">Stuck? Ask the Colab: https://thecolab.ai/contact</p>}
       {AREAS.map((a) => (
         <section key={a.id} className="mt-6">
           <h2 className="border-b border-ink pb-1 text-xl">{a.name}</h2>

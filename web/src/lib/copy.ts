@@ -40,32 +40,41 @@ export const nzTime = (iso: string) => new Date(iso).toLocaleString("en-NZ", { d
 
 export const CAUTION = "We only looked at your homepage. We didn't test for weaknesses, and there may be software we can't see. Back up and talk to whoever looks after your site before you change anything.";
 
+/**
+ * Every number and list in the report comes from here, so they can't disagree. `todo` is everything to do, in order:
+ * real fixes, then nice-to-haves. Within a rating, software nobody updates any more comes first, because it gets worse
+ * with time. DNSSEC comes last among the nice-to-haves, because its own advice says it can wait.
+ */
 export const count = (r: Report) => {
   const by = (s: Status) => r.results.filter((x) => x.status === s);
-  return { fixes: by("fix"), unsure: by("unconfirmed"), passes: by("pass"), missing: by("not_available") };
+  const old = r.software?.items.some((i) => i.state === "unsupported") ?? false;
+  const score = (x: Result) => (x.priority === "high" ? 0 : 4) + (old && x.id === "software" ? 0 : x.id === "dnssec" && x.priority === "low" ? 2 : 1);
+  const all = by("fix").sort((a, b) => score(a) - score(b));
+  const fixes = all.filter((x) => x.priority !== "low"), nice = all.filter((x) => x.priority === "low");
+  return { fixes, nice, todo: [...fixes, ...nice], unsure: by("unconfirmed"), passes: by("pass"), missing: by("not_available") };
 };
-
 /** The headline is chosen by rule, and never says a site is secure. It always owns up to what we couldn't check. */
 export function verdict(r: Report): { title: string; line: string } {
   const { title, line } = headline(r);
-  const { unsure, missing, passes, fixes } = count(r);
+  const { unsure, missing, passes, todo } = count(r);
   const own = unsure.filter((x) => !(r.shared && x.area !== "website")); // a shared service's settings aren't a gap in the check
   const gaps = [
-    own.length && (fixes.length || passes.length) ? `We couldn't confirm ${plural(own.length, "check")}.` : "",
-    r.shared && (fixes.length || passes.length) ? "The email and domain settings belong to the shared service, so we didn't judge those." : "",
+    own.length && (todo.length || passes.length) ? `We couldn't confirm ${plural(own.length, "check")}.` : "",
+    r.shared && (todo.length || passes.length) ? "The email and domain settings belong to the shared service, so we didn't judge those." : "",
     missing.length ? "The website and software checks weren't run in this preview." : "",
   ];
   return { title, line: [line, ...gaps].filter(Boolean).join(" ") };
 }
 
 function headline(r: Report): { title: string; line: string } {
-  const { fixes, unsure, passes } = count(r);
-  if (r.shared && !fixes.length && !passes.length) return { title: "This address belongs to a shared service.", line: "Its email and domain settings are the service's, not yours. If you have your own domain, check that instead." };
+  const { fixes, nice, unsure, passes } = count(r);
+  if (r.shared && !fixes.length && !nice.length && !passes.length) return { title: "This address belongs to a shared service.", line: "Its email and domain settings are the service's, not yours. If you have your own domain, check that instead." };
   const high = fixes.filter((f) => f.priority === "high").length;
-  const medium = fixes.filter((f) => f.priority === "medium").length;
-  if (high) return { title: high === 1 ? "One thing to fix first." : `${high} things to fix first.`, line: fixes.length > high ? `Then ${plural(fixes.length - high, "smaller improvement")} when you have time.` : "Everything else we could see can wait." };
-  if (medium) return { title: medium === 1 ? "One thing to fix soon." : `${medium} things to fix soon.`, line: fixes.length > medium ? `Then ${fixes.length - medium} more that would be nice to have.` : "Plan it for the next few weeks, or sooner if the advice says so." };
-  if (fixes.length) return { title: "Only small things to improve.", line: `${plural(fixes.length, "small improvement")} would be nice to have.` };
+  const medium = fixes.length - high;
+  const then = [medium && `${medium} to fix soon`, nice.length && `${nice.length} nice to have`].filter(Boolean).join(", and ");
+  if (high) return { title: high === 1 ? "One thing to fix first." : `${high} things to fix first.`, line: then ? `Then ${then}.` : "Everything else we could see can wait." };
+  if (medium) return { title: medium === 1 ? "One thing to fix soon." : `${medium} things to fix soon.`, line: nice.length ? `Then ${nice.length} more that would be nice to have.` : "Plan it for the next few weeks, or sooner if the advice says so." };
+  if (nice.length) return { title: "Only small things to improve.", line: `${plural(nice.length, "small improvement")} would be nice to have.` };
   if (!passes.length) return { title: "We couldn't check this address properly.", line: "None of the checks gave a clear answer, so this doesn't tell you whether anything is wrong. Try again later." };
   if (unsure.length) return { title: "Nothing to fix in what we could see.", line: "" };
   return { title: "Everything we checked looks right.", line: "That covers public settings only. The ten questions cover the rest." };
@@ -73,8 +82,9 @@ function headline(r: Report): { title: string; line: string } {
 
 export function asText(d: Report, example: boolean): string {
   const out = [`${example ? "EXAMPLE REPORT, not a real organisation\n" : ""}Free cyber check for ${d.host}`, `Checked ${nzTime(d.checkedAt)}, New Zealand time. Rules version ${d.rulesVersion}`, "", `${verdict(d).title} ${verdict(d).line}`, ""];
-  const first = topFixes(d);
-  if (first.length > 1) out.push(onlySmall(d) ? "IF YOU HAVE TIME" : "DO THESE FIRST", ...first.map((r, i) => `${i + 1}. ${r.title}`), "");
+  const { fixes, nice } = count(d);
+  if (fixes.length) out.push("TO FIX, IN THIS ORDER", ...fixes.map((r, i) => `${i + 1}. ${r.title}`), "");
+  if (nice.length) out.push("NICE TO HAVE, IF YOU HAVE TIME", ...nice.map((r, i) => `${fixes.length + i + 1}. ${r.title}`), "");
   for (const r of d.results) {
     out.push(`[${statusLabel(r)}] ${r.title}`, r.summary);
     if (r.evidence) out.push(`What we saw: ${r.evidence.replaceAll("\n", " | ")}`);
@@ -96,15 +106,10 @@ export function asText(d: Report, example: boolean): string {
 }
 
 /** Nothing here needs doing soon, so the report shouldn't push. */
-export const onlySmall = (r: Report): boolean => r.results.every((x) => x.status !== "fix" || x.priority === "low");
+export const onlySmall = (r: Report): boolean => count(r).fixes.length === 0;
 
-/** Up to three things to start with. DNSSEC stays out unless it's broken, because its own advice says it can wait. Within a priority, software nobody updates any more comes first, because it gets worse with time. */
-export function topFixes(r: Report): Result[] {
-  const rank: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
-  const old = r.software?.items.some((i) => i.state === "unsupported") ?? false;
-  const score = (x: Result) => rank[x.priority ?? "medium"] * 2 - Number(old && x.id === "software");
-  return r.results.filter((x) => x.status === "fix" && !(x.id === "dnssec" && x.priority === "low")).sort((a, b) => score(a) - score(b)).slice(0, 3);
-}
+/** The three things to start with. The report links to the rest straight after them. */
+export const topFixes = (r: Report): Result[] => count(r).todo.slice(0, 3);
 
 /** An address to print next to a named site, or null if it would put a CVE number there. */
 export const noticeLink = (a: { url: string }): string | null => (/cve-?\d{4}/i.test(a.url) || !a.url.startsWith("https://") ? null : a.url);

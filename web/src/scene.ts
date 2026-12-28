@@ -8,6 +8,7 @@ import {
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { createTweens, inOut, type Ease } from "./lib/tween.ts";
 
 export type Station = "home" | "email" | "website" | "domain" | "software" | "news";
 export type Mark = "pass" | "fix" | "unconfirmed";
@@ -19,9 +20,7 @@ const C = {
   blue: "#036DA0", sky: "#05A5F1", pale: "#CFEAFA", green: "#3B6B48", dark: "#1F2B38",
 };
 
-// ---------- small tween engine ----------
-type Ease = (t: number) => number;
-const inOut: Ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+// ---------- easing ----------
 const out: Ease = (t) => 1 - (1 - t) ** 3;
 const back: Ease = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 const bounce: Ease = (t) => {
@@ -509,14 +508,11 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
   const spin: Group[] = [];
 
   // ---------- animation plumbing ----------
-  interface Tween { t: number; delay: number; dur: number; ease: Ease; step: (v: number) => void; done: () => void }
-  let tweens: Tween[] = [];
+  const tweens = createTweens(() => wake());
   let hurry = false;
-  const tween = (dur: number, step: (v: number) => void, ease: Ease = inOut, delay = 0) => new Promise<void>((done) => {
-    if (reduced || hurry) { step(1); wake(); return done(); }
-    tweens.push({ t: 0, delay, dur, ease, step, done });
-    wake();
-  });
+  const tween = async (dur: number, step: (v: number) => void, ease: Ease = inOut, delay = 0) => {
+    if (reduced || hurry) { step(1); wake(); } else await tweens.add(dur, step, ease, delay);
+  };
   const wait = (s: number) => tween(s, () => {});
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   const moveTo = (o: Object3D, to: [number, number, number], dur: number, lift = 0, ease = inOut) => {
@@ -568,13 +564,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     const real = now - last;
     last = now;
     clock += dt;
-    // Two passes, because finishing one tween can start the next.
-    for (const w of [...tweens]) {
-      if (w.delay > 0) { w.delay -= dt; continue; }
-      w.t = Math.min(1, w.t + dt / w.dur);
-      w.step(w.ease(w.t));
-      if (w.t >= 1) { tweens = tweens.filter((x) => x !== w); w.done(); }
-    }
+    tweens.frame();
     if (!reduced) {
       swayX += (pointerX - swayX) * 0.04;
       swayY += (pointerY - swayY) * 0.04;
@@ -813,7 +803,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
       if (!reduced) for (let i = 0; i < 2; i++) await tween(0.26, (v) => { kea.position.y = a + Math.sin(v * Math.PI) * 0.22; });
     },
     reset() {
-      tweens = [];
+      tweens.drop();
       hurry = false;
       tokens.clear(); layers.clear(); spin.length = 0;
       for (const k of Object.keys(placed)) delete placed[k as Station];
@@ -844,11 +834,13 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     /** Finishes whatever is moving now, and runs everything after it instantly. */
     skip() {
       hurry = true;
-      // Finishing one step can queue another, so stop only when nothing is left.
-      for (let i = 0; i < 50 && tweens.length; i++) { const now = tweens; tweens = []; now.forEach((w) => { w.step(1); w.done(); }); }
+      tweens.finishAll();
       wake();
     },
-    settle() { hurry = false; },
+    /** Back to normal speed. */
+    settle() { hurry = false; tweens.pace(1); },
+    /** How fast the moves run: 1 is normal, smaller is quicker. */
+    pace(p: number) { tweens.pace(p); },
     /** Space already used by other things on top of the canvas, in CSS pixels. */
     layout(w: number, h: number, inset: Partial<{ left: number; right: number; top: number; bottom: number }> = {}) {
       const resized = w !== view.w || h !== view.h;
@@ -860,7 +852,7 @@ export function createDiorama(canvas: HTMLCanvasElement, opts: { reduced: boolea
     show(v: boolean) { visible = v; if (v) { last = performance.now(); wake(); } else if (raf) { cancelAnimationFrame(raf); raf = 0; } },
     /** Where a station is on screen, for placing captions. */
     where(s: Station) { const p = new Vector3(...label(s)).project(camera); return { x: ((p.x + 1) / 2) * view.w, y: ((1 - p.y) / 2) * view.h }; },
-    destroy() { alive = false; cancelAnimationFrame(raf); renderer.dispose(); },
+    destroy() { alive = false; tweens.finishAll(); cancelAnimationFrame(raf); renderer.dispose(); },
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, ratio }),
   };
   curtainTex.paint(); blob.paint(); faces.forEach((f) => f.paint());
